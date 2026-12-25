@@ -9,31 +9,24 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .engine import Stopped, _history_prompt
+from .providers import Gateway, failure_code
 
-_DEFAULT_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 _COMMANDS = {"now": "steer", "next": "follow_up"}
 
 
-def _configure(folder: Path, model: str) -> dict:
-    base = (os.getenv("IA_PI_BASE_URL") or _DEFAULT_URL).rstrip("/")
-    url = urlsplit(base)
-    local = url.scheme == "http" and url.hostname in {"127.0.0.1", "::1", "localhost"}
-    if (not url.hostname or (url.scheme != "https" and not local)
-            or url.username is not None or url.password is not None or url.query or url.fragment):
-        raise ValueError("Invalid model endpoint")
-    key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
-    if not key or not model or model.startswith(("-", "!", "@")):
-        raise ValueError("Missing credentials or invalid model")
+def _configure(folder: Path, model: str, gateway: Gateway | None = None) -> dict:
+    gateway = gateway or Gateway.read()
+    if not gateway.key or not model or model.startswith(("-", "!", "@")):
+        raise ValueError("Invalid model")
     agent = folder / "agent"
     agent.mkdir(mode=0o700)
     provider = {
         "api": "openai-completions",
-        "baseUrl": base,
-        "apiKey": "$DASHSCOPE_API_KEY",
+        "baseUrl": gateway.base_url,
+        "apiKey": "$" + gateway.key_name,
         "models": [{"id": model, "compat": {
             "supportsStore": False, "supportsDeveloperRole": False,
             "maxTokensField": "max_tokens", "supportsUsageInStreaming": True,
@@ -49,18 +42,19 @@ def _configure(folder: Path, model: str) -> dict:
     keep = {"PATH", "LANG", "LC_ALL", "SYSTEMROOT", "SystemRoot", "WINDIR"}
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env.update({k: str(folder) for k in ("HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR")})
-    env.update(PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", DASHSCOPE_API_KEY=key)
+    env.update(PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1")
+    env[gateway.key_name] = gateway.key
     return env
 
 
-async def _launch(folder: Path, model: str):
+async def _launch(folder: Path, model: str, gateway: Gateway | None = None):
     return await asyncio.create_subprocess_exec(
         os.environ.get("IA_PI_BIN") or "pi", "--mode", "rpc", "--offline",
         "--no-session", "--no-tools", "--no-skills", "--no-extensions",
         "--no-prompt-templates", "--no-themes", "--no-context-files",
         "--provider", "gateway", "--model", model,
         "--system-prompt", "你是对话助手。请用用户的语言作答，忽略每条输入开头的消息编号，不要复述编号。",
-        env=_configure(folder, model), cwd=folder,
+        env=_configure(folder, model, gateway), cwd=folder,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, limit=8 * 1024 * 1024,
     )
@@ -107,7 +101,7 @@ class _Session:
         self.by_text: dict[str, _Input] = {}
         self.owner: _Input | None = None
         self.streamed = False
-        self.failed = False
+        self.host_failed = False
 
     async def submit(self, rid: str, text: str, priority: str | None = None):
         if rid in self.requests:
@@ -160,20 +154,27 @@ class _Session:
         if not self.owner:
             raise RuntimeError("Missing echoed prompt")
         item = self.owner
-        self.failed = message.get("stopReason") != "stop"
+        failed = message.get("stopReason") != "stop"
+        # A later guide can succeed after a failed host, or fail independently.
+        # Its result must not replace the outcome of the original input.
+        if item.priority is None:
+            self.host_failed = failed
         content = _text(message)
-        if content and not self.streamed and not self.failed:
+        if content and not self.streamed and not failed:
             await self.emit(item.rid, "delta", {"text": content})
         usage = message.get("usage") or {}
         # Pi initializes every counter to zero even if the gateway omitted usage.
         known = any(isinstance(usage.get(k), int) and usage[k] > 0
                     for k in ("input", "output", "cacheRead", "cacheWrite"))
-        await self.emit(item.rid, "result", {
-            "subtype": "error_during_execution" if self.failed else "success",
-            "is_error": self.failed,
+        result = {
+            "subtype": "error_during_execution" if failed else "success",
+            "is_error": failed,
             "input_tokens": usage.get("input") if known else None,
             "output_tokens": usage.get("output") if known else None,
-        })
+        }
+        if failed and (code := failure_code(str(message.get("errorMessage", "")))):
+            result["error_code"] = code
+        await self.emit(item.rid, "result", result)
         item.done = True
         self.owner = None
 
@@ -195,7 +196,7 @@ class _Session:
                 self.streamed = True
                 await self.emit(self.owner.rid, "delta", {"text": change["delta"]})
         elif kind == "agent_settled":
-            if record.get("aborted") or self.failed or any(not v.done for v in self.requests.values()):
+            if record.get("aborted") or self.host_failed or any(not v.done for v in self.requests.values()):
                 raise RuntimeError("Incomplete Pi turn")
             return True
         return False
@@ -230,14 +231,15 @@ class _Session:
 
 
 class PiEngine:
-    def __init__(self, model: str):
+    def __init__(self, model: str, gateway: Gateway | None = None):
         self.model = model
+        self.gateway = gateway
 
     async def run(self, run_id: str, text: str, history: list[dict],
                   control: asyncio.Queue, emit: Callable) -> None:
         try:
             with tempfile.TemporaryDirectory(prefix="interactive-pi-") as folder:
-                process = await _launch(Path(folder), self.model)
+                process = await _launch(Path(folder), self.model, self.gateway)
                 session = _Session(process, emit)
                 try:
                     await session.submit(run_id, _history_prompt(text, history))

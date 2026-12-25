@@ -36,7 +36,6 @@ jobs:
         env:
           IA_DB_PASSWORD: test-only
           IA_DB_ROOT_PASSWORD: test-only
-          IA_ACCESS_TOKEN: test-only
         run: |
           docker compose config --quiet
           docker compose -f compose.yaml -f deploy/kafka.compose.yaml config --quiet

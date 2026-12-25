@@ -8,21 +8,21 @@ sequenceDiagram
     participant API as API
     participant DB as SQL
     participant W as Worker
-    participant P as Pi 或 SDK
+    participant P as Pi RPC
     UI->>API: 发送 A
     API->>DB: 预留 A，设为当前任务
     W->>DB: 锁定会话并领取 A
-    W->>P: 提交 A
+    W->>P: prompt 提交 A
     UI->>API: 为 A 提交引导 B
     API->>DB: B 绑定 A、执行实例与租约
     API-->>W: 可选 Redis 定向提示
     W->>DB: 验证租约、宿主和 B，标记派发
-    W->>P: 用现有连接写入 B
-    P-->>W: 回显或标识当前回答的输入
+    W->>P: 通过同一进程写入 steer 或 follow_up
+    P-->>W: 回显带有随机标记的用户消息
     W->>DB: 按 A 或 B 追加事件
     UI->>API: 追加独立任务 C 和 D
     API->>DB: 等待列表加入 C 和 D
-    P-->>W: 本轮及补充处理结束
+    P-->>W: agent_settled 本轮及补充处理结束
     W->>DB: 释放 A，将 C 置为 pending，D 等待 C
     API-->>UI: 按会话序号推送增量
 ```
@@ -30,7 +30,7 @@ sequenceDiagram
 ## 四个保证及边界
 
 1. **定向投递。** 领取时生成一次性 `claim`。实例名含启动时的随机后缀，重启后变化。引导事务核对宿主 ID、可写状态与租期，把认领和实例写入补充记录。Redis 的 `ia:inbox:<worker>` 列表只存唤醒 ID，正文从 SQL 的合法认领读取。即便提示丢失，Worker 仍会定期检查 SQL。每次只将一条待写入指令交给引擎。旧进程在失去租约后无法再提交事件。
-2. **回答归属。** `written` 表示写入或命令接收，`echo` 表示引擎识别了该条输入。Pi 使用随机输入标记关联回显，SDK 使用消息 UUID。仅提交新引导不会把原回答的尾帧切到新 Run。每条记录同时包含 `run_id` 与 `host_run_id`。如果 SDK 合并多个输入，主输入记录用量，共享项通过 `shared_with` 指向主输入。供应商未返回的数据保持未知。用量展示不等同于供应商账单。
+2. **回答归属。** `written` 表示 Pi 接受引导命令，`echo` 表示 Pi 开始处理该条输入。Worker 根据回显中的随机标记和正文识别每条消息。接收新命令时，原回答剩余的增量仍归原 Run。每条消息事件同时包含 `run_id` 与 `host_run_id`。每次助手 `message_end` 产生一个 `result`，用量记在对应的 Run 上。供应商未返回的数据保持未知，实际费用以供应商账单为准。
 3. **队列修改。** 等待项在 `ia_runs` 中只预留 ID、正文和顺序，不占执行权。仅 `queued` 状态可编辑、改序、撤回或转引导。写操作提交当前会话的 `version`，并发冲突返回 409。等待列表和单次执行的引导入口各限制为 64 条。确认未送达的引导可保留 ID 排至队首。
 4. **唯一交接。** MySQL 写操作先锁定会话行，SQLite 使用 `BEGIN IMMEDIATE`。同一事务检查当前认领、释放宿主、提升一个队首并重绑剩余依赖。没有先弹出再创建任务的时间窗口。重复释放和过期写入会失去认领检查资格。中间 `result` 不触发下一轮。租约过期或写入不明时暂停，核查原进程之后手动继续。恢复只处理剩余等待项，不重复调用处于未知状态的任务。
 
@@ -49,7 +49,7 @@ SSE 与查询接口直接读取同一份 SQL 日志。Kafka 启用时，API 后�
 
 ## HTTP 调用
 
-前缀为 `/api/sessions/{sid}`。配置了口令时在请求头提供 `Authorization: Bearer <访问口令>`。提交消息和引导必须带 `Idempotency-Key`，网络重试复用原键。首次创建会话用 `POST /api/sessions` 和空对象 `{}`。
+前缀为 `/api/sessions/{sid}`。本机默认直接访问。显式配置 `IA_ACCESS_TOKEN` 后，由 API 客户端或完成身份验证的代理提供 `Authorization: Bearer <token>`。提交消息和引导必须带 `Idempotency-Key`，网络重试复用原键。首次创建会话用 `POST /api/sessions` 和空对象 `{}`。
 
 | 方法和路径 | 参数 |
 |---|---|

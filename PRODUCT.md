@@ -20,7 +20,7 @@ web
 
 ## Operating Context
 
-桌面浏览器为主，同时支持窄屏。可使用离线演练或配置百炼。个人服务通过访问口令保护。
+桌面浏览器为主，同时支持窄屏。本机直接进入单人工作区，可使用离线演练，或通过 Pi 接入百炼和 DeepSeek。远程访问由受信任的代理负责认证。
 
 ## Capabilities and Constraints
 

@@ -74,17 +74,17 @@ export function notice(message, ms=3600) {
   timer = setTimeout(() => { el('notice').hidden = true },ms)
 }
 
-export function ask({title, content, field, submit='确定', action, lock=false}) {
+export function ask({title, content, field, submit='确定', action}) {
   const modal = el('modal')
   const form = modal.querySelector('form')
   el('modalTitle').textContent = title
   el('modalBody').replaceChildren(...[content,field].filter(Boolean))
   el('confirm').textContent = submit
   el('confirm').disabled = false
-  el('cancel').hidden = lock || !action
+  el('cancel').hidden = !action
   el('cancel').onclick = () => modal.close()
   el('error').textContent = ''
-  modal.oncancel = e => { if (lock || el('confirm').disabled) e.preventDefault() }
+  modal.oncancel = e => { if (el('confirm').disabled) e.preventDefault() }
   form.onsubmit = async e => {
     e.preventDefault()
     if (el('confirm').disabled) return

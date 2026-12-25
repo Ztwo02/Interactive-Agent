@@ -26,25 +26,34 @@ spec:
         - name: api
           image: localhost/interactive-agent:local
           imagePullPolicy: IfNotPresent
-          envFrom:
-            - secretRef:
-                name: interactive-agent-runtime
           env:
             - name: IA_ACCESS_TOKEN
               valueFrom:
-                secretKeyRef:
-                  name: interactive-agent-runtime
-                  key: IA_ACCESS_TOKEN
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_ACCESS_TOKEN, optional: true}
             - name: IA_DATABASE_URL
               valueFrom:
-                secretKeyRef:
-                  name: interactive-agent-runtime
-                  key: IA_DATABASE_URL
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_DATABASE_URL}
             - name: IA_REDIS_URL
               valueFrom:
-                secretKeyRef:
-                  name: interactive-agent-runtime
-                  key: IA_REDIS_URL
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_REDIS_URL}
+            - name: IA_MODE
+              valueFrom:
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_MODE, optional: true}
+            - name: IA_PROVIDER
+              valueFrom:
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_PROVIDER, optional: true}
+            - name: IA_MODEL
+              valueFrom:
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_MODEL, optional: true}
+            - name: IA_KAFKA_BOOTSTRAP
+              valueFrom:
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_KAFKA_BOOTSTRAP, optional: true}
+            - name: IA_KAFKA_TOPIC
+              valueFrom:
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_KAFKA_TOPIC, optional: true}
+            - name: IA_PODS_FILE
+              valueFrom:
+                secretKeyRef: {name: interactive-agent-runtime, key: IA_PODS_FILE, optional: true}
             - name: IA_EMBED_WORKER
               value: "0"
           ports:

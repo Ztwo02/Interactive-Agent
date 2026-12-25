@@ -129,3 +129,23 @@ def test_queue_crud_and_single_handoff_after_stop(api):
     events = api.get(path + "/events").json()["items"]
     assert [e["run_id"] for e in events if e["kind"] == "promoted"] == [a]
     assert [e["run_id"] for e in events if e["kind"] == "claimed"] == [host, a]
+
+
+def test_offline_follow_up_restores_history_and_keeps_sessions_separate(api, monkeypatch):
+    monkeypatch.setenv("IA_DEMO_SECONDS", "0")
+    path = new_chat(api)
+    sales = "上周 1000 人访问、200 人加购、80 人下单。本周 1200 人访问、216 人加购、108 人下单。"
+    submit(api, path, sales)
+    first = wait_for(api, path, lambda state: not state["active_run_id"])
+    assert "50.0%" in first["runs"][0]["answer"]
+    rid = submit(api, path, "改成晨会简报")
+    state = wait_for(api, path, lambda state: not state["active_run_id"])
+    summary = state["runs"][-1]
+    assert summary["id"] == rid and "50.0%" in summary["answer"]
+    assert summary["input_tokens"] is None and summary["output_tokens"] is None
+    events = api.get(path + "/events", params={"after": first["cursor"]}).json()["items"]
+    assert [e["run_id"] for e in events if e["kind"] == "result"] == [rid]
+    other = new_chat(api)
+    submit(api, other, "改成晨会简报")
+    reply = wait_for(api, other, lambda state: not state["active_run_id"])["runs"][0]["answer"]
+    assert "请先" in reply and "50.0%" not in reply

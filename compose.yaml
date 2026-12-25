@@ -7,16 +7,14 @@ x-app: &app
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   stop_grace_period: 60s
-  environment:
+  environment: &app-env
     IA_DATABASE_URL: "mysql+pymysql://interactive_agent:${IA_DB_PASSWORD:?set IA_DB_PASSWORD}@mysql:3306/interactive_agent?charset=utf8mb4"
     IA_REDIS_URL: redis://redis:6379/0
     IA_EMBED_WORKER: "0"
-    IA_ACCESS_TOKEN: "${IA_ACCESS_TOKEN:?set IA_ACCESS_TOKEN}"
     IA_MODE: "${IA_MODE:-demo}"
+    IA_PROVIDER: "${IA_PROVIDER:-bailian}"
     IA_MODEL: "${IA_MODEL:-}"
     IA_PI_BASE_URL: "${IA_PI_BASE_URL:-}"
-    IA_BASE_URL: "${IA_BASE_URL:-}"
-    DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
     IA_KAFKA_BOOTSTRAP: "${IA_KAFKA_BOOTSTRAP:-}"
     IA_KAFKA_TOPIC: "${IA_KAFKA_TOPIC:-interactive.events}"
 
@@ -50,6 +48,10 @@ services:
       retries: 10
   api:
     <<: *app
+    environment:
+      <<: *app-env
+      IA_DOCKER_LOOPBACK: "1"
+      IA_ACCESS_TOKEN: "${IA_ACCESS_TOKEN:-}"
     build: .
     pull_policy: build
     depends_on:
@@ -68,6 +70,10 @@ services:
   worker:
     <<: *app
     pull_policy: never
+    environment:
+      <<: *app-env
+      DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
     command: ["python", "-m", "backend.worker"]
     deploy:
       replicas: 2
