@@ -65,6 +65,7 @@ SSE 与查询接口直接读取同一份 SQL 日志。Kafka 启用时，API 后�
 | `POST /guidance` | `{"target_run_id":"<宿主 ID>","priority":"next","run_id":"<等待 ID>","version":4}`，原 ID 转引导 |
 | `POST /stop` | `{"run_id":"<宿主 ID>"}` |
 | `POST /queue/resume` | `{"version":5}`，核实旧执行器已停止后恢复 |
+| `GET /inspect/{view}` | 按需读取 [运行数据](inspector.md)。可选 `pods`、`sql`、`redis`、`kafka`，沿用会话接口鉴权 |
 | `GET /events?after=0` | 每页最多 256 条，以返回的最后一条 `id` 继续 |
 | `GET /stream?after=0` | SSE，支持 `Last-Event-ID`。两种事件接口均可追加 `run_id` 过滤 |
 

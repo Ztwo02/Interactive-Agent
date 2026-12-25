@@ -1,3 +1,4 @@
+import {openInspector, closeInspector} from './inspector.js'
 import {request, stream, setToken} from './api.js'
 import {node, el, icon, button, notice, ask, info, format} from './ui.js'
 
@@ -11,7 +12,7 @@ const statusText = {
   queued:'排队中',pending:'待领取',running:'执行中',guiding:'投递中',written:'已写入',
   echoed:'已回显',done:'已完成',failed:'失败',cancelled:'已取消',unknown:'待核查',rejected:'未写入'
 }
-const kindText = {message:'消息',guide:'引导',queue:'排队'}
+const kindText = {message:'对话',guide:'补充',queue:'后续任务'}
 const caution = ['unknown','failed','rejected']
 const short = id => id?.slice(0,8) || '—'
 const sessionPath = id => '/sessions/' + encodeURIComponent(id)
@@ -106,7 +107,7 @@ function environment() {
     'Redis':config.redis?'已配置':'未配置', 'Kafka':config.kafka?'已配置':'未配置',
     '会话 ID': sid || null
   }))
-  body.append(node('p',config.mode==='demo'?'离线演练用于体验消息引导和排队，回答由本地演练程序生成。':'模型及凭据由服务端环境配置。'))
+  body.append(node('p',config.mode==='demo'?'回答由本机演练程序生成，不消耗模型额度。':'模型及凭据由服务端环境配置。'))
   if (sessionStorage.getItem('ia_access')) body.append(button('退出并清除会话口令', () => {
     setToken('')
     location.reload()
@@ -118,6 +119,10 @@ el('environment').onclick = environment
 
 function renderHistory() {
   const q = el('find').value.toLowerCase().trim()
+  const show = Boolean(q) || localStorage.getItem('ia_history')!=='no'
+  el('toggleHistory').setAttribute('aria-expanded',show)
+  el('toggleHistory').hidden = Boolean(q)
+  el('history').hidden = !show
   const visible = sessions.filter(x => getTitle(x.title).toLowerCase().includes(q))
   const buttons = visible.map(x => {
     const b = button('',() => select(x.id))
@@ -131,6 +136,10 @@ function renderHistory() {
   el('history').replaceChildren(...(buttons.length ? buttons : [node('p',q?'没有匹配的对话':'还没有对话')]))
 }
 el('find').oninput = renderHistory
+el('toggleHistory').onclick = () => {
+  localStorage.setItem('ia_history',el('history').hidden ? 'yes' : 'no')
+  renderHistory()
+}
 async function list() {
   const seq = ++listVersion
   const response = await request('/sessions')
@@ -143,6 +152,7 @@ async function list() {
 function select(id, snapshot=null) {
   if (mobile.matches && el('shell').classList.contains('drawer')) rail(false)
   if (sid===id && id && chat) return
+  closeInspector()
   drafts.set(sid,draft.value)
   const epoch = ++generation
   feed?.abort()
@@ -159,7 +169,8 @@ function select(id, snapshot=null) {
   if (id) localStorage.setItem('ia_session',id)
   else localStorage.removeItem('ia_session')
   draft.value = drafts.get(id) || ''
-  setPriority('now')
+  priority = 'now'
+  hideChoices()
   for (const name of ['thread','runs','events','queue']) el(name).replaceChildren()
   renderHistory()
   paint(true)
@@ -284,7 +295,8 @@ function renderThread() {
         } catch { notice('浏览器不允许复制，请选中文字复制') }
       },'copy')
       meta.append(node('time',clock.format(new Date(r.created_at))),node('span'),view,copy)
-      response.append(logo,node('div',null,'answer'),node('div',null,'errorText'),meta)
+      const name = node('strong','Interactive Agent','agentName')
+      response.append(logo,name,node('div',null,'answer'),node('div',null,'errorText'),meta)
       article.append(prompt,response)
       el('thread').insertBefore(article,el('thread').children[index] || null)
     }
@@ -295,7 +307,10 @@ function renderThread() {
     if (article.rendered === key) continue
     article.rendered = key
     const output = article.querySelector('.answer')
-    output.replaceChildren(format(r.answer || ''))
+    if (r.answer) output.replaceChildren(format(r.answer))
+    else if (!['failed','cancelled','unknown','rejected','done'].includes(r.status)) {
+      output.replaceChildren(node('span',r.status==='running'?'正在生成…':getStatus(r),'pendingText'))
+    } else output.replaceChildren()
     article.querySelector('.errorText').textContent = r.error || ''
     const label = article.querySelector('.answerMeta span')
     label.textContent = getStatus(r)
@@ -429,6 +444,7 @@ function renderLogs() {
   if (el('trace').hidden) return
   const list = chat?.runs || []
   el('traceEmpty').hidden = list.length>0
+  el('inspect').hidden = !list.length
   el('streamHead').hidden = !list.length
   el('live').textContent = connected ? '实时' : '轮询'
   for (const r of list) {
@@ -449,7 +465,7 @@ function renderLogs() {
     row.children[1].textContent = r.text || '已撤回'
     row.lastChild.replaceWith(info({
       'Run ID':r.id,
-      '宿主 Run ID':r.host_run_id,
+      '宿主 Run ID':r.host_run_id===r.id?null:r.host_run_id,
       '等待释放':r.after_run_id,
       '执行容器 / 实例':r.worker_id || '尚未分配',
       '输入 / 输出 Token':config?.mode==='demo'?'离线演练，无模型调用':
@@ -459,10 +475,14 @@ function renderLogs() {
   }
   readEvents()
 }
+el('inspect').onclick = () => {
+  if (chat?.runs.length) openInspector(sid,chat.title,config,showError)
+}
+
 function paint(initial=false) {
   const follow = initial || nearEnd()
   const title = getTitle(chat?.title || sessions.find(x=>x.id===sid)?.title)
-  document.title = title+' · Interactive Agent'
+  if (el('inspector').hidden) document.title = title+' · Interactive Agent'
   el('title').textContent = title
   el('rename').hidden = !chat
   el('content').classList.toggle('start', !chat?.runs.length && !chat?.paused)
@@ -482,24 +502,26 @@ function updateTools() {
   const locked = !loaded || !config || submitting || pending
   draft.disabled = !loaded || !config
   draft.readOnly = submitting || pending
-  draft.placeholder = busy ? '补充要求，或排队发送新任务…' : '输入消息…'
+  draft.placeholder = !chat?.runs.length ? '输入问题，或描述一项任务…' : '继续对话…'
   el('uncertain').hidden = !pending
   el('retry').disabled = el('dismiss').disabled = submitting
-  el('send').disabled = locked || !draft.value.trim()
-  el('send').lastElementChild.textContent = waiting?'排队':'发送'
-  const symbol = waiting?'queue':'up'
-  if (el('send').dataset.symbol!==symbol) {
-    el('send').dataset.symbol=symbol
-    el('send').firstElementChild.replaceChildren(icon(symbol))
-  }
+  const empty = !draft.value.trim()
+  el('send').disabled = locked || empty
+  const label = waiting ? '排队发送' : '发送'
+  el('send').title = label
+  el('send').setAttribute('aria-label',label)
   el('busyTools').hidden = !busy
-  el('guide').disabled = locked || !guidable() || !draft.value.trim() || stopping
+  el('enqueue').disabled = locked || empty
+  for (const b of document.querySelectorAll('[data-priority]')) {
+    b.disabled = locked || !guidable() || empty || stopping
+    b.title = !guidable() ? '执行器暂未准备好' : empty ? '请先输入消息' : '发送本条补充'
+  }
   el('progress').hidden = !busy
   el('stop').disabled = stopping
-  const reason = stopping ? '正在停止' : guidable() ? '执行中，可补充要求' :
-    active?.status==='pending'?'等待执行器领取':'当前暂不接受引导'
-  el('active').textContent = busy ? reason+' · '+active.text : ''
-  el('hint').textContent = waiting ? 'Enter 排队'+(guidable()?'，'+keyboard+' + Enter 引导':'')+'，Shift + Enter 换行' : 'Enter 发送，Shift + Enter 换行'
+  el('active').textContent = stopping ? '正在停止…' : active?.status==='pending' ? '正在连接执行器…' : '正在处理'
+  el('hint').textContent = waiting && !empty
+    ? 'Enter 完成后发送'+(guidable() ? '，'+keyboard+' + Enter 补充当前任务' : '')
+    : 'Enter 发送，Shift + Enter 换行'
   if (!busy) hideChoices()
 }
 function sizeDraft() {
@@ -510,26 +532,21 @@ function hideChoices() {
   el('choices').hidden = true
   el('priorityToggle').setAttribute('aria-expanded',false)
 }
-function setPriority(value) {
-  priority = value
-  el('priority').textContent = value
-  el('guide').title = document.querySelector('[data-priority='+value+'] span').textContent
-  for (const b of document.querySelectorAll('[data-priority]')) b.setAttribute('aria-pressed',b.dataset.priority===value)
-  hideChoices()
-  renderQueue()
-}
 el('priorityToggle').onclick = () => {
   const show = el('choices').hidden
   el('choices').hidden = !show
   el('priorityToggle').setAttribute('aria-expanded',show)
+  if (show && !draft.value.trim()) notice('输入内容后可选择发送方式',1800)
 }
 for (const b of document.querySelectorAll('[data-priority]')) b.onclick = () => {
-  setPriority(b.dataset.priority)
-  draft.focus()
+  priority = b.dataset.priority
+  send(true)
 }
-document.addEventListener('click',e => { if (!e.target.closest('.split')) hideChoices() })
+el('enqueue').onclick = () => send(false)
+document.addEventListener('click',e => { if (!e.target.closest('#busyTools')) hideChoices() })
+document.addEventListener('focusin',e => { if (!e.target.closest('#busyTools')) hideChoices() })
 document.addEventListener('keydown',e => {
-  if (e.key!=='Escape' || el('modal').open) return
+  if (e.key!=='Escape' || el('modal').open || !el('inspector').hidden) return
   if (!el('choices').hidden) { hideChoices(); el('priorityToggle').focus() }
   else closeOverlay()
 })
@@ -543,7 +560,7 @@ draft.onkeydown = e => {
   if (e.key!=='Enter' || e.isComposing || e.keyCode===229 || e.shiftKey) return
   e.preventDefault()
   if (e.repeat) return
-  if ((e.metaKey || e.ctrlKey) && chat?.active_run_id) el('guide').click()
+  if ((e.metaKey || e.ctrlKey) && chat?.active_run_id) { priority='now'; send(true) }
   else el('send').click()
 }
 function uuid() {
@@ -596,11 +613,12 @@ async function submit(intent) {
 function send(guide) {
   const text=draft.value.trim()
   if (submitting || !text || retries.has(sid)) return
+  if (guide && !guidable()) { notice('当前任务暂未准备好，请稍后再试'); return }
+  hideChoices()
   const data=guide?{text,priority,target_run_id:chat.active_run_id}:{text}
   submit({sid,path:guide?'/guidance':'/messages',data,key:uuid()})
 }
 el('send').onclick = () => send(false)
-el('guide').onclick = () => send(true)
 el('retry').onclick = () => submit(retries.get(sid))
 el('dismiss').onclick = () => {
   retries.delete(sid)
@@ -610,15 +628,14 @@ el('dismiss').onclick = () => {
 }
 async function loadConfig() {
   config=await request('/config')
-  const label = config.mode==='demo'?'离线演练':(config.mode==='pi'?'Pi':'百炼')+' · '+config.model
+  const label = config.mode==='demo' ? '离线演练' : (config.mode==='pi'?'Pi':'百炼')+' · '+config.model
   el('model').querySelector('span').textContent = label
   el('model').title=label+' · 查看运行环境'
   const pi = config.mode==='pi'
-  const now = pi ? '优先补充 · 当前步骤结束后' : '立即补充'
-  const next = pi ? '后续补充 · 本轮处理结束后' : '下一步补充'
+  const now = pi ? '当前步骤后补充' : '立即补充'
+  const next = pi ? '本轮结束后补充' : '下一步补充'
   document.querySelector('[data-priority=now] span').textContent = now
   document.querySelector('[data-priority=next] span').textContent = next
-  el('choices').classList.toggle('pi',pi)
 }
 async function start() {
   try {

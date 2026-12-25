@@ -131,3 +131,7 @@ kubectl -n interactive-agent get pods -w
 ```
 
 修改 Secret 后需重新创建 Pod 才会读取新值。请先等待任务完成，然后执行 `kubectl -n interactive-agent rollout restart deployment/interactive-agent-api deployment/interactive-agent-worker`。移除本组工作负载可使用 `kubectl -n interactive-agent delete -k deploy`，外部存储与 Secret 会保留。
+
+## 5. 在聊天页查看运行数据
+
+打开任意一条已有回答的对话，依次点击 **运行记录 → 查看运行数据**。SQL 使用应用自己的连接。Redis 和 Kafka 页面分别按各自的配置启用。Worker 的分配记录无需 Kubernetes 权限。要显示 Pod 清单和采样时间，按 [运行数据说明](../docs/inspector.md) 从操作端导出清单，向 API 只读挂载输出目录。

@@ -1,5 +1,7 @@
 """Optional transports. SQL owns routing, event order and replay."""
 import asyncio
+from collections import deque
+from datetime import datetime, timezone
 from contextlib import suppress
 import json
 import logging
@@ -17,6 +19,7 @@ log = logging.getLogger(__name__)
 class Mailbox:
     """Low-latency wakeups contain only opaque IDs. Lost hints are harmless."""
     def __init__(self, cfg):
+        self.receipts = deque(maxlen=256)
         self.client = Redis.from_url(cfg.redis, decode_responses=True, socket_connect_timeout=.4,
                                      socket_timeout=1.2) if cfg.redis else None
 
@@ -30,7 +33,9 @@ class Mailbox:
                 key = self.key(worker)
                 async with asyncio.timeout(.5):
                     async with self.client.pipeline() as pipe:
-                        await pipe.rpush(key, rid).ltrim(key, -128, -1).expire(key, 90).execute()
+                        ack = await pipe.rpush(key, rid).ltrim(key, -128, -1).expire(key, 90).execute()
+                        self.receipts.append(dict(key=key, run_id=rid, length=ack[0],
+                                                  at=datetime.now(timezone.utc).isoformat()))
             except (TimeoutError, RedisError):
                 log.warning("Redis hint unavailable; SQL polling remains active")
 

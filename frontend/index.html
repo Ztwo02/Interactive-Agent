@@ -3,22 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f3f6fc">
+  <meta name="theme-color" content="#f6f8fc">
   <title>Interactive Agent · 对话</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/kingfisher.png">
   <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/inspector.css">
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
   <div id="shell">
     <aside id="rail" aria-label="对话列表">
       <div class="railHead">
-        <img src="/assets/mark.svg" width="34" height="32" alt=""><strong>Interactive Agent</strong>
+        <img src="/assets/mark.svg" width="36" height="36" alt=""><strong>Interactive Agent</strong>
         <button class="icon" id="collapse" title="收起侧栏" data-icon="panel"></button>
       </div>
-      <button id="new" class="primary"><i data-icon="plus"></i>新建对话</button>
+      <button id="new"><i data-icon="compose"></i>新建对话</button>
       <label class="search"><i data-icon="search"></i><input id="find" type="search" placeholder="搜索对话" aria-label="搜索对话"></label>
-      <div class="subhead">最近对话</div>
+      <button id="toggleHistory" aria-expanded="true" aria-controls="history">最近对话<i data-icon="chevron"></i></button>
       <nav id="history" aria-label="最近对话"></nav>
       <button id="environment">
         <i data-icon="box"></i><span>运行环境</span><i data-icon="right"></i>
@@ -37,9 +39,8 @@
         </div>
         <div id="controls" class="measure">
           <div id="welcome">
-            <img src="/assets/mark.svg" alt="" width="68" height="63">
-            <h2>今天想做点什么？</h2>
-            <p>随时补充要求，或把下一件事排进队列。</p>
+            <img src="/assets/kingfisher.png" alt="Interactive Agent" width="94" height="94">
+            <h2>今天想完成什么？</h2>
           </div>
           <button class="icon" id="jump" data-icon="down" title="回到最新消息" hidden></button>
           <section id="waiting" aria-label="等待队列" hidden>
@@ -60,45 +61,73 @@
             <button id="dismiss" class="link">放弃重试</button>
           </div>
           <div class="composer">
-            <textarea id="draft" maxlength="16000" rows="2" aria-label="消息内容" placeholder="输入消息…" disabled></textarea>
+            <textarea id="draft" maxlength="16000" rows="2" aria-label="消息内容" placeholder="输入问题，或描述一项任务…" disabled></textarea>
             <div class="toolbar">
-              <button id="model" title="查看运行环境"><i data-icon="cpu"></i><span>正在连接…</span></button>
+              <button id="model" title="查看运行环境"><i data-icon="cpu"></i><span>正在连接…</span><i data-icon="chevron"></i></button>
               <div id="busyTools" hidden>
-                <div class="split">
-                  <button id="guide"><i data-icon="guide"></i>引导 <b id="priority">now</b></button>
-                  <button id="priorityToggle" data-icon="chevron" title="选择引导时机" aria-expanded="false" aria-controls="choices"></button>
-                  <div id="choices" hidden>
-                    <button data-priority="now"><b>now</b><span>立即补充</span><i data-icon="check"></i></button>
-                    <button data-priority="next"><b>next</b><span>下一步补充</span><i data-icon="check"></i></button>
-                  </div>
+                <button id="priorityToggle" class="icon" data-icon="more" title="更多发送方式" aria-expanded="false" aria-controls="choices"></button>
+                <div id="choices" hidden>
+                  <button data-priority="now"><i data-icon="guide"></i><span>立即补充</span><b>now</b></button>
+                  <button data-priority="next"><i data-icon="forward"></i><span>稍后补充</span><b>next</b></button>
+                  <button id="enqueue"><i data-icon="queue"></i><span>排队发送</span><b>Enter</b></button>
                 </div>
               </div>
-              <button id="send" class="primary" disabled><i data-icon="up"></i><span>发送</span></button>
+              <button id="send" class="primary icon" aria-label="发送" title="发送" disabled><i data-icon="up"></i></button>
             </div>
           </div>
           <div id="examples">
-            <button data-prompt="帮我规划一场 20 人的周末团建，列出活动安排和注意事项。"><i data-icon="calendar"></i>规划一次团建</button>
-            <button data-prompt="帮我把本周的工作梳理成一份周报。请先给出结构和需要准备的素材。"><i data-icon="file"></i>整理工作周报</button>
-            <button data-prompt="写一个 Python 脚本，统计当前文件夹内每类文件的数量和总大小，并逐步解释。"><i data-icon="code"></i>写一段代码</button>
+            <button data-prompt="社区书店上周 1000 人访问、200 人加购、80 人下单。本周 1200 人访问、216 人加购、72 人下单。请用 Markdown 表格对比加购率、加购到下单转化率和整体转化率，用一句话指出最该排查的环节。"><i data-icon="chart"></i>分析数据</button>
+            <button data-prompt="请把这段会议记录整理成结论、下一步和待确认问题。没有写明的负责人和时间请留空。&#10;&#10;"><i data-icon="file"></i>整理笔记</button>
+            <button data-prompt="设计一场 45 分钟的团队技术分享，主题是如何定位慢请求。列出议程和每一节的演示内容。"><i data-icon="calendar"></i>制定计划</button>
+            <button data-prompt="请用 Python 写一个小工具，按时长汇总 CSV 里的请求记录，并附一组可运行的测试。"><i data-icon="code"></i>编写代码</button>
           </div>
           <p id="hint">Enter 发送，Shift + Enter 换行</p>
         </div>
       </div>
     </main>
-    <button id="shade" aria-label="关闭侧栏" hidden></button>
+    <button id="shade" aria-label="关闭侧栏" aria-hidden="true" tabindex="-1" hidden></button>
     <aside id="trace" aria-label="运行记录" hidden>
       <div class="railHead">
         <strong>运行记录</strong>
         <button class="icon" id="closeTrace" title="收起运行记录" data-icon="close"></button>
       </div>
       <div id="traceBody">
-        <p id="traceEmpty">发送消息后，在这里查看每次执行的状态、事件和用量。</p>
+        <p id="traceEmpty">发送第一条消息后，可以在这里查看回答的执行过程和用量。</p>
+        <button id="inspect" hidden><i data-icon="layers"></i>查看运行数据<i data-icon="open"></i></button>
         <div id="runs"></div>
         <div id="streamHead" hidden><strong>事件流</strong><span id="live"></span></div>
         <div id="events"></div>
       </div>
     </aside>
   </div>
+  <section id="inspector" aria-label="运行数据" hidden>
+    <nav class="sources" aria-label="数据源">
+      <div class="railHead"><img src="/assets/mark.svg" width="36" height="36" alt=""><strong>Interactive Agent</strong></div>
+      <button id="back"><i data-icon="back"></i>返回对话</button>
+      <div class="sourceList">
+        <button data-source="pods"><i data-icon="box"></i><span>执行实例</span></button>
+        <button data-source="sql"><i data-icon="database"></i><span>数据库</span></button>
+        <button data-source="redis"><i data-icon="layers"></i><span>Redis</span></button>
+        <button data-source="kafka"><i data-icon="topic"></i><span>Kafka</span></button>
+      </div>
+      <div class="sourceFoot"><i data-icon="lock"></i>只读访问</div>
+    </nav>
+    <div class="inspection">
+      <div class="inspectionHead">
+        <div class="scope"><span>运行数据</span><i data-icon="right"></i><strong id="scopeName"></strong></div>
+        <span id="dataStamp"></span>
+        <button id="reloadData"><i data-icon="refresh"></i>刷新</button>
+      </div>
+      <div id="inspectionScroll">
+        <div class="inspectorBody">
+          <h1 id="viewName" tabindex="-1"></h1>
+          <p id="viewDescription"></p>
+          <div id="dataset"></div>
+          <p id="dataState" role="status"></p>
+        </div>
+      </div>
+    </div>
+  </section>
   <div id="notice" role="status" hidden></div>
   <dialog id="modal" aria-labelledby="modalTitle">
     <form>

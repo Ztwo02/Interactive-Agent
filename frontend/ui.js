@@ -1,5 +1,16 @@
 // Only our own path definitions reach the SVG parser. Chat data stays in text nodes.
 const paths = {
+  compose:'M20 12v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h6m-2 7 8-8a2.12 2.12 0 0 1 3 3l-8 8-4 1 1-4Z',
+  chart:'M4 3v17h17M9 15V9m5 6V5m5 10v-4',
+  more:'M5 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0m7.8 0a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0m7.8 0a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0',
+  layers:'m3 7 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 17l9 5 9-5',
+  topic:'M6 12h5m5-6h2m-7 6 5-6m-5 6 5 6h2M6 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm16-6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm0 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+  database:'M20 6a8 3.3 0 1 1-16 0 8 3.3 0 1 1 16 0ZM4 6v12a8 3.3 0 0 0 16 0V6M4 12a8 3.3 0 0 0 16 0',
+  back:'M20 12H4m6-6-6 6 6 6',
+  refresh:'M21 4v6h-6m-12 10v-6h6M4 9a8.6 8.6 0 0 1 14-4l3 5M3 14l3 5a8.6 8.6 0 0 0 14-4',
+  lock:'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5zM12 15v2',
+  open:'M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M13 4h7v7M20 4 10 14',
+  forward:'M3 12h16m-7-7 7 7-7 7',
   panel:'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M9 3v18',
   plus:'M12 5v14M5 12h14',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6',
@@ -109,20 +120,88 @@ export function info(entries) {
   return dl
 }
 
-// Support minimal, safe formatting for snippets. Never trust model-generated HTML.
+// A small Markdown subset. All response content stays in text nodes, including raw HTML.
+function inline(parent, text) {
+  for (const [n, word] of text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).entries()) {
+    if (n % 2 === 0) parent.append(word)
+    else if (word.startsWith('*')) parent.append(node('strong',word.slice(2,-2)))
+    else parent.append(node('code',word.slice(1,-1)))
+  }
+  return parent
+}
+function cells(line) {
+  return line.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(x => x.trim().replace(/\\\|/g,'|'))
+}
+function table(lines, start, result) {
+  if (!lines[start].includes('|') || !lines[start+1]?.includes('|')) return start
+  const labels = cells(lines[start])
+  const rule = cells(lines[start+1])
+  if (rule.length<2 || labels.length!==rule.length || !rule.every(x => /^:?-{2,}:?$/.test(x))) return start
+  const wrap = node('div',null,'tableWrap')
+  wrap.tabIndex=0
+  wrap.setAttribute('role','region')
+  wrap.setAttribute('aria-label','回答中的表格')
+  const data = node('table')
+  const heads = data.createTHead().insertRow()
+  for (const label of labels) {
+    const th = inline(node('th'),label)
+    th.scope = 'col'
+    heads.append(th)
+  }
+  const body = data.createTBody()
+  let next=start+2
+  while (next<lines.length && lines[next].includes('|')) {
+    const values=cells(lines[next])
+    if (values.length!==labels.length) break
+    const row=body.insertRow()
+    for (const value of values) inline(row.insertCell(),value)
+    next++
+  }
+  wrap.append(data)
+  result.append(wrap)
+  return next
+}
 export function format(answer) {
-  const frag = document.createDocumentFragment()
-  for (const [i, part] of answer.split('```').entries()) {
-    if (i % 2) {
-      frag.append(node('pre',part.replace(/^[\w+-]*\n/,'')))
+  const out = document.createDocumentFragment()
+  const lines = answer.replace(/\r\n?/g,'\n').split('\n')
+  let list
+  for (let i=0;i<lines.length;i++) {
+    const raw=lines[i], trimmed=raw.trim()
+    if (!trimmed) { list=null; continue }
+    if (trimmed.startsWith('```')) {
+      list=null
+      const lang=trimmed.slice(3).trim()
+      const block=[]
+      while (++i<lines.length && !lines[i].trim().startsWith('```')) block.push(lines[i])
+      const source=block.join('\n')
+      const top=node('div',null,'codeHead')
+      top.append(node('span',lang || '代码'),button('复制代码',async () => {
+        try { await navigator.clipboard.writeText(source); notice('代码已复制') }
+        catch { notice('请选中代码复制') }
+      },'copy'))
+      const box=node('div',null,'snippet')
+      box.append(top,node('pre',source))
+      out.append(box)
       continue
     }
-    const pieces = part.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)
-    for (const [p, piece] of pieces.entries()) {
-      if (p % 2 === 0) frag.append(piece)
-      else if (piece.startsWith('*')) frag.append(node('strong',piece.slice(2,-2)))
-      else frag.append(node('code',piece.slice(1,-1)))
+    const point=trimmed.match(/^([-*+]|\d{1,5}[.)])\s+(.+)/)
+    if (point) {
+      const ordered=/^\d/.test(point[1]), tag=ordered?'ol':'ul'
+      if (!list || list.localName!==tag) {
+        list=node(tag)
+        if (ordered) list.start=parseInt(point[1],10)
+        out.append(list)
+      }
+      list.append(inline(node('li'),point[2]))
+      continue
     }
+    list=null
+    const next=table(lines,i,out)
+    if (next!==i) { i=next-1; continue }
+    const title = trimmed.match(/^#{1,6}\s+(.+)/)
+    if (title) out.append(inline(node(trimmed.startsWith('###')?'h4':'h3'),title[1]))
+    else if (/^---+$/.test(trimmed)) out.append(node('hr'))
+    else out.append(inline(node('p'),raw))
   }
-  return frag
+  return out
 }

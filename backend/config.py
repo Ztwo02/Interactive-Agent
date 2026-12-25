@@ -24,6 +24,7 @@ class Settings:
     worker: str = ""
     lease_seconds: int = 45
     timeout: int = 300
+    pods_file: str = field(default_factory=lambda: os.getenv("IA_PODS_FILE", ""), repr=False)
 
     @classmethod
     def read(cls):

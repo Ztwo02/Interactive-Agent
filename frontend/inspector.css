@@ -1,0 +1,115 @@
+#shell[inert] { visibility: hidden; position: absolute; inset: 0; }
+#inspector {
+  --gutter: clamp(22px,3.9vw,72px);
+  display: grid; grid-template-columns: var(--rail) minmax(0,1fr);
+  height: 100vh; height: 100dvh; overflow: hidden;
+}
+.sources {
+  background: var(--fog); border-right: 1px solid var(--line);
+  padding: 0 16px 20px; display: flex; flex-direction: column;
+}
+.sourceList { margin-top: 27px; display: grid; gap: 5px; }
+.sourceList button,#back,.sourceFoot {
+  justify-content: flex-start; padding: 10px 14px; gap: 12px;
+  color: #384760; border-radius: 9px; min-height: 43px; font-size: .92rem;
+}
+#back { margin-top: 10px; background: white; border: 1px solid var(--line); color: var(--ink); }
+#inspector .sourceList button[aria-current] { color: var(--deep); background: #e3ecff; font-weight: 600; }
+.sourceFoot { display: flex; align-items: center; margin-top: auto; color: var(--muted); font-size: .82rem; }
+.sourceFoot :is(i,svg) { width: 16px; height: 16px; }
+.inspection { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.inspectionHead {
+  display: flex; align-items: center; padding: 0 var(--gutter); height: 68px; flex: none;
+  border-bottom: 1px solid var(--line); gap: 13px;
+}
+.scope { display: flex; align-items: center; min-width: 0; gap: 9px; margin-right: auto; font-size: .89rem; color: var(--muted); }
+.scope span { flex: none; }
+.scope i { color: #9ca9bc; }
+#scopeName { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 500; color: var(--ink); }
+#reloadData { flex: none; color: var(--ink); border: 1px solid var(--line); font-size: .84rem; }
+#reloadData :is(i,svg) { width: 15px; height: 15px; }
+#dataStamp { flex: none; font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+#inspectionScroll { overflow: auto; overscroll-behavior: contain; }
+.inspectorBody { max-width: 1360px; margin: 0 auto; padding: 34px var(--gutter) 30px; }
+#viewName { font-size: 1.7rem; line-height: 1.3; letter-spacing: -.025em; font-weight: 620; outline: none; }
+#viewDescription { font-size: .9rem; margin-top: 7px; color: var(--muted); overflow-wrap: anywhere; }
+#dataset { margin-top: 23px; font-size: .87rem; }
+#dataState { color: var(--muted); font-size: .8rem; line-height: 1.75; margin-top: 21px; }
+.dataTabs {
+  border-bottom: 1px solid var(--line); margin: 0 0 16px;
+  display: flex; align-items: center; gap: 22px; overflow-x: auto;
+}
+.dataTabs button.link {
+  flex: none; padding: 6px 3px 10px; color: var(--muted); gap: 8px; font-weight: 500;
+  border-bottom: 2px solid transparent; min-height: 40px; border-radius: 0;
+}
+.dataTabs button:focus-visible,.gridScroll button:focus-visible { outline-offset: -2px; }
+#inspector .dataTabs button[aria-pressed=true] { color: var(--deep); border-color: var(--brand); font-weight: 600; }
+.gridTools { display: flex; gap: 9px; align-items: center; color: var(--muted); margin: -7px 0 7px; font-size: .81rem; font-variant-numeric: tabular-nums; }
+.gridTools label { display: flex; align-items: center; gap: 7px; cursor: pointer; margin-right: auto; }
+.gridTools input { margin: 0; accent-color: var(--brand); width: 15px; height: 15px; }
+.gridTools svg { width: 16px; }
+.gridScroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 11px; }
+.gridScroll table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+.gridScroll th,.gridScroll td { padding: 0 16px; height: 45px; }
+.gridScroll th { background: var(--fog); color: var(--muted); font-weight: 500; font-size: .8rem; height: 39px; }
+.gridScroll td { font: .83rem/1.6 var(--mono); border-top: 1px solid var(--line); }
+.gridScroll tr:has(button) { cursor: pointer; }
+.gridScroll td button { padding-inline: 2px; font: inherit; font-weight: 500; margin-left: -2px; }
+.gridScroll tr[aria-current] { background: #edf3ff; }
+.gridScroll tr[aria-current] td button { font-weight: 600; }
+.dataTitle { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 22em; font-family: -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+.dataStatus { display: inline-flex; align-items: center; gap: 7px; }
+.dataStatus.good { color: var(--good); }
+.dataStatus::before { display: block; content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.dataDetails { margin-top: 22px; }
+.dataDetails h2 { font-size: .97rem; font-weight: 600; }
+.dataDetails dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(360px,100%),1fr)); gap: 15px 34px; margin: 12px 0 0; }
+.dataDetails dt { margin: 0 0 4px; font-size: .78rem; }
+.dataDetails dd { margin: 0; display: flex; align-items: center; min-height: 22px; gap: 5px; font: .83rem/1.5 var(--mono); word-break: break-word; }
+.dataDetails dd button { min-height: 25px; width: 26px; }
+.dataDetails dd svg { width: 15px; height: 15px; }
+.dataEmpty { margin-block: 16px; padding: 24px 18px; background: var(--fog); color: var(--muted); border-radius: 10px; }
+@media (hover:hover) and (pointer:fine) {
+  .gridScroll tr:has(button):not([aria-current]):hover { background: #f7f9ff; }
+  .gridScroll button.link:hover,.dataTabs button.link:hover { background: transparent; color: var(--brand); }
+  #back:hover { background: var(--hover); }
+}
+@media (max-height:720px) {
+  .inspectorBody { padding-top: 22px; }
+  #dataset { margin-top: 16px; }
+  .gridScroll td { height: 40px; }
+  .dataTabs { margin-bottom: 12px; }
+  .dataDetails { margin-top: 16px; }
+  .dataDetails dl { margin-top: 8px; gap: 10px 26px; }
+  #dataState { margin-top: 15px; }
+}
+@media (max-width:950px) {
+  #inspector { display: flex; flex-direction: column; --gutter: 18px; }
+  .sources { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; padding: 10px var(--gutter); border: 0; }
+  .sources .railHead,.sourceFoot { display: none; }
+  .sourceList { display: flex; gap: 3px; margin-top: 0; justify-content: flex-end; min-width: 0; }
+  .sourceList button,#back { margin-top: 0; padding: 7px 10px; gap: 6px; font-size: .86rem; }
+  .inspectionHead { height: 58px; gap: 8px; }
+  .inspectorBody { padding-top: 22px; }
+  .gridScroll td,.gridScroll th { padding-inline: 12px; }
+  .dataDetails dd button { min-height: 32px; width: 32px; }
+}
+@media (max-width:690px) {
+  .sourceList i,#dataStamp,.scope span,.scope i { display: none; }
+  #inspector { --gutter: 14px; }
+  .sources { gap: 3px; padding-inline: 7px; }
+  .sourceList { overflow: auto; justify-content: safe center; }
+  .sourceList button,#back { font-size: .8rem; padding-inline: 7px; flex: none; }
+  #back i { width: 16px; }
+  .dataTabs { gap: 16px; }
+  .dataTabs button.link { font-size: .84rem; }
+  #viewName { font-size: 1.38rem; }
+  #viewDescription { line-height: 1.8; font-size: .83rem; }
+  .gridTools { gap: 5px; }
+}
+@media (max-width:390px) {
+  #back i { display: none; }
+  .sourceList { gap: 0; }
+  .sourceList button,#back { padding-inline: 6px; }
+}

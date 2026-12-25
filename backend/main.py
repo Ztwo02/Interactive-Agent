@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy import text as sql
 
 from .config import ROOT, Settings
+from .inspector import inspect_session
 from .store import Conflict, Store
 from .transport import Mailbox, relay
 from .worker import serve
@@ -71,6 +72,7 @@ def create_app(settings=None):
         cfg = settings or Settings.read()
         store = app.state.store = Store(cfg)
         mailbox = app.state.mailbox = Mailbox(cfg)
+        app.state.inspection_lock = asyncio.Lock()
         tasks = []
         try:
             await asyncio.to_thread(store.initialize)
@@ -155,6 +157,23 @@ def create_app(settings=None):
     @router.get("/sessions/{sid}")
     def snapshot(sid: Identifier):
         return app.state.store.snapshot(sid)
+
+    @router.get("/sessions/{sid}/inspect/{view}")
+    async def inspect(sid: Identifier, view: Literal["pods", "sql", "redis", "kafka"]):
+        # Diagnostics are on demand. A slow broker must not block normal chat traffic.
+        try:
+            if view == "kafka":
+                lock = app.state.inspection_lock
+                if lock.locked():
+                    raise HTTPException(429, "正在读取 Kafka，请稍后刷新。")
+                async with lock:
+                    return await inspect_session(app.state.store, app.state.mailbox, sid, view)
+            return await inspect_session(app.state.store, app.state.mailbox, sid, view)
+        except (Conflict, HTTPException):
+            raise
+        except Exception:
+            # Provider exceptions can contain private endpoints.
+            raise HTTPException(503, "暂时无法读取该数据源。请检查服务状态后刷新。") from None
 
     @router.get("/sessions/{sid}/queue")
     def queue(sid: Identifier, run_id: Identifier | None = None):
