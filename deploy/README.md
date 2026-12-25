@@ -1,10 +1,10 @@
 # Interactive Agent 部署与联调
 
-以下命令从仓库根目录执行。Compose 适合本机体验。Kubernetes 清单面向已备好 MySQL 和 Redis 的隔离测试集群。两种方式都是同一套前端和 API，配两个可独立领取任务的 Worker。访问口令供一人使用，请保持本机或内网访问。
+以下命令从仓库根目录执行。Compose 适合本机体验。Kubernetes 清单面向已备好 MySQL 和 Redis 的隔离测试集群。两种方式都是同一套前端和 API，配两个可独立领取任务的 Worker。默认只供本机单人使用。
 
 ## 1. 在本机启动
 
-安装支持 Compose v2 及以上的 Docker。首次创建独立配置文件，保存在仓库外。已有文件会保留。数据库首次初始化后请保留原密码。
+准备 Docker、支持 `up --wait` 的 Compose 及 OpenSSL。运行 `docker compose version` 和 `openssl version` 确认工具可用。首次创建独立配置文件，保存在仓库外。已有文件会保留。数据库首次初始化后请保留原密码。
 
 ```sh
 umask 077
@@ -12,25 +12,34 @@ mkdir -p "$HOME/.config/interactive-agent"
 cfg="$HOME/.config/interactive-agent/compose.env"
 if [ ! -e "$cfg" ]; then
   {
-    printf 'IA_ACCESS_TOKEN=%s\n' "$(openssl rand -hex 32)"
     printf 'IA_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)"
     printf 'IA_DB_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 32)"
     printf 'IA_MODE=demo\n'
   } > "$cfg"
 fi
 docker compose --env-file "$cfg" config --quiet
-IA_MODE=demo DASHSCOPE_API_KEY='' docker compose --env-file "$cfg" up -d --build
+IA_MODE=demo DASHSCOPE_API_KEY='' DEEPSEEK_API_KEY='' docker compose --env-file "$cfg" up -d --build --wait
 docker compose --env-file "$cfg" ps
 ```
 
-打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)，用编辑器从本地配置文件读取 `IA_ACCESS_TOKEN` 并输入页面。需要更改宿主机端口时在配置文件增加 `IA_PORT=8080` 并重新启动。只有 API 映射到本机回环地址，MySQL、Redis 与可选 Kafka 都仅在 Docker 网络内访问。
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000) 即可进入聊天页。需要更改宿主机端口时在配置文件增加 `IA_PORT=8080` 并重新启动。只有 API 映射到本机回环地址，MySQL、Redis 与可选 Kafka 都仅在 Docker 网络内访问。
 
-要使用真实百炼，在当前终端的环境中准备 `DASHSCOPE_API_KEY`，并核实模型名称与接入地址。可通过 `IA_MODEL` 和 `IA_BASE_URL` 覆盖默认值。调用会消耗模型额度。请先等待所有任务结束，再切换模式。
+**从旧版迁移**　仅在端口保持绑定 `127.0.0.1`、本机为可信单人环境时，从 `compose.env`、`.env` 或运行配置中移除旧的 `IA_ACCESS_TOKEN`，清除终端里的同名变量。仅变更访问配置时可按下方重建 API。升级运行引擎时，请等待任务完成，再同步重建 API 和所有 Worker。首次按新版安装可跳过此步。
+
+```sh
+unset IA_ACCESS_TOKEN
+docker compose --env-file "$cfg" up -d --build --no-deps api
+```
+
+Compose 设置的 `IA_DOCKER_LOOPBACK=1` 允许由本机回环端口经 Docker 网桥转发的请求。请保持 `127.0.0.1` 端口绑定，在其他部署中不要启用此设置。显式设置 `IA_ACCESS_TOKEN` 后，API 会要求请求头授权，浏览器应通过已认证的代理访问，详见 [安全说明](../SECURITY.md)。
+
+真实对话使用镜像内的 Pi。等待当前任务和排队任务结束，按 [模型接入指南](../README.md#接入真实模型)将一个平台的四个变量写入 `compose.env`，替换原有的 `IA_MODE=demo`。百炼使用 `IA_PROVIDER=bailian` 和 `DASHSCOPE_API_KEY`，DeepSeek 直连使用 `IA_PROVIDER=deepseek` 和 `DEEPSEEK_API_KEY`。两个平台都设置 `IA_MODE=pi`。切换时清理旧的 `IA_MODEL` 和 `IA_PI_BASE_URL`。Compose 只向 Worker 传入模型密钥，请确保未选平台的密钥为空。调用会消耗模型额度。
 
 ```sh
 cfg="$HOME/.config/interactive-agent/compose.env"
-IA_MODE=bailian docker compose --env-file "$cfg" up -d
-docker compose --env-file "$cfg" logs --tail 50 -f api worker
+docker compose --env-file "$cfg" config --quiet
+docker compose --env-file "$cfg" up -d --build --wait
+docker compose --env-file "$cfg" ps
 ```
 
 Compose 优先读取 shell 中的同名变量。勿把真实口令、API Key 或含密钥的 Compose 展开结果提交到仓库或发到聊天中。普通 `down` 停止容器并保留 MySQL 和 Redis 的数据卷。
@@ -39,15 +48,11 @@ Compose 优先读取 shell 中的同名变量。勿把真实口令、API Key 或
 docker compose --env-file "$HOME/.config/interactive-agent/compose.env" down
 ```
 
-### 可选 Pi RPC
-
-镜像包含 Pi CLI。设置 IA_MODE=pi、IA_MODEL 和 DASHSCOPE_API_KEY 后同时重建或重启 API 与 Worker。可用 IA_PI_BASE_URL 指定可信的 OpenAI 兼容端点。详见 [Pi 运行方式](../docs/pi.md)。
-
-使用宿主机安装的 Pi 时，请在同一操作系统用户下确认 `pi --version` 正常并已配置模型，再按照根目录的本地启动方式设置 `IA_MODE=pi`。执行任务的 Worker 必须能从自己的 PATH 找到 `pi`。宿主机上的命令和登录配置不会自动进入 Docker 或 Kubernetes 的容器。不要把个人配置目录打进镜像。
+容器中的 Pi 不使用宿主机的个人登录配置。可执行 `docker compose --env-file "$cfg" exec --index 1 worker pi --version` 检查镜像中的版本。模型接入、引导和排查步骤见 [Pi 接入](../docs/pi.md)。
 
 ## 2. 检查两个 Worker 与队列
 
-在同一会话发送一项任务。执行期间补充引导，再放入两条排队消息，修改第二条并撤回其中一条。展开运行记录，对照宿主 Run ID、引导 Run ID 和 Worker ID。引导应由宿主的执行实例处理。队首接手后可以由另一实例运行。若要观察另一个 Worker 同时工作，在新会话发起第二项任务。
+先点击 **分析数据** 并发送。出现回复后，通过输入框的 **···** 菜单选择 **next** 补充「写成晨会简报」。再用 Enter 分别排入「写周报」和「策划团建」，编辑第二条并撤回其中一条。若输出已结束，可以新建对话重试。展开运行记录，对照宿主 Run ID、引导 Run ID 和 Worker ID。引导应由宿主的执行实例处理。队首接手后可以由另一实例运行。若要观察另一个 Worker 同时工作，在新会话发起第二项任务。
 
 ```sh
 cfg="$HOME/.config/interactive-agent/compose.env"
@@ -75,7 +80,7 @@ Redis 的临时键会随投递完成或超时而消失。可在任务进行中�
 
 ```sh
 cfg="$HOME/.config/interactive-agent/compose.env"
-IA_MODE=demo DASHSCOPE_API_KEY='' docker compose --env-file "$cfg" -f compose.yaml -f deploy/kafka.compose.yaml up -d --build
+IA_MODE=demo DASHSCOPE_API_KEY='' DEEPSEEK_API_KEY='' docker compose --env-file "$cfg" -f compose.yaml -f deploy/kafka.compose.yaml up -d --build --wait
 docker compose --env-file "$cfg" -f compose.yaml -f deploy/kafka.compose.yaml exec kafka \
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
 ```
@@ -99,16 +104,15 @@ kind load docker-image localhost/interactive-agent:local --name "${KIND_CLUSTER_
 kubectl create namespace interactive-agent
 ```
 
-准备专用空库 `interactive_agent`、仅能在此库建表并读写数据的账号，以及与其他环境隔离的 Redis。地址须能从 Pod 访问。用本地编辑器新建 `$HOME/.config/interactive-agent/cluster.env`，权限设为 600。按下面格式逐项替换占位符。请为 `IA_ACCESS_TOKEN` 使用单独生成的高强度随机值，URL 中的用户名和密码需要做百分号编码。用 `kubectl --from-env-file` 读取时不要给值加引号。
+准备专用空库 `interactive_agent`、仅能在此库建表并读写数据的账号，以及与其他环境隔离的 Redis。地址须能从 Pod 访问。用本地编辑器新建 `$HOME/.config/interactive-agent/cluster.env`，权限设为 600。按下面格式逐项替换占位符。URL 中的用户名和密码需要做百分号编码。用 `kubectl --from-env-file` 读取时不要给值加引号。
 
 ```dotenv
 IA_DATABASE_URL=mysql+pymysql://USER:PASSWORD@MYSQL_HOST:3306/interactive_agent?charset=utf8mb4
 IA_REDIS_URL=redis://:PASSWORD@REDIS_HOST:6379/0
-IA_ACCESS_TOKEN=REPLACE_WITH_NEW_RANDOM_TOKEN
 IA_MODE=demo
 ```
 
-如需接入百炼，改为 `IA_MODE=bailian` 并加入 `DASHSCOPE_API_KEY`。如需 Kafka，增加 `IA_KAFKA_BOOTSTRAP` 与 `IA_KAFKA_TOPIC`。只把应用需要的环境变量放入此文件。限制对命名空间的 Secret 读取和 Pod 执行权限。
+如需调用模型，设置 `IA_MODE=pi` 并按 [Pi 配置表](../docs/pi.md)加入 `IA_PROVIDER`、`IA_MODEL` 和所选平台的密钥变量。模型密钥只传给 Worker。下方示例使用 `kubectl port-forward` 提供回环访问。要开放网络 API，请先按[安全说明](../SECURITY.md)配置认证代理，并在 Secret 中增加仅供 API 使用的 `IA_ACCESS_TOKEN`。如需 Kafka，增加 `IA_KAFKA_BOOTSTRAP` 与 `IA_KAFKA_TOPIC`。只把应用需要的环境变量放入此文件。限制对命名空间的 Secret 读取和 Pod 执行权限。
 
 ```sh
 cfg="$HOME/.config/interactive-agent/cluster.env"

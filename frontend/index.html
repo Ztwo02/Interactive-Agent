@@ -41,6 +41,7 @@
           <div id="welcome">
             <img src="/assets/kingfisher.png" alt="Interactive Agent" width="94" height="94">
             <h2>今天想完成什么？</h2>
+            <p id="demoIntro" hidden>选个示例试试。离线演练使用本地规则，无需模型密钥。</p>
           </div>
           <button class="icon" id="jump" data-icon="down" title="回到最新消息" hidden></button>
           <section id="waiting" aria-label="等待队列" hidden>
@@ -60,6 +61,7 @@
             <button id="retry" class="link">原样重试</button>
             <button id="dismiss" class="link">放弃重试</button>
           </div>
+          <button id="brief" hidden data-prompt="把结论写成 80 字以内的晨会简报，给出今天可以做的排查动作。"><i data-icon="file"></i>写成晨会简报</button>
           <div class="composer">
             <textarea id="draft" maxlength="16000" rows="2" aria-label="消息内容" placeholder="输入问题，或描述一项任务…" disabled></textarea>
             <div class="toolbar">
@@ -67,7 +69,7 @@
               <div id="busyTools" hidden>
                 <button id="priorityToggle" class="icon" data-icon="more" title="更多发送方式" aria-expanded="false" aria-controls="choices"></button>
                 <div id="choices" hidden>
-                  <button data-priority="now"><i data-icon="guide"></i><span>立即补充</span><b>now</b></button>
+                  <button data-priority="now"><i data-icon="guide"></i><span>当前步骤后补充</span><b>now</b></button>
                   <button data-priority="next"><i data-icon="forward"></i><span>稍后补充</span><b>next</b></button>
                   <button id="enqueue"><i data-icon="queue"></i><span>排队发送</span><b>Enter</b></button>
                 </div>
@@ -77,9 +79,9 @@
           </div>
           <div id="examples">
             <button data-prompt="社区书店上周 1000 人访问、200 人加购、80 人下单。本周 1200 人访问、216 人加购、72 人下单。请用 Markdown 表格对比加购率、加购到下单转化率和整体转化率，用一句话指出最该排查的环节。"><i data-icon="chart"></i>分析数据</button>
-            <button data-prompt="请把这段会议记录整理成结论、下一步和待确认问题。没有写明的负责人和时间请留空。&#10;&#10;"><i data-icon="file"></i>整理笔记</button>
+            <button data-prompt="请把这段会议记录整理成结论、下一步和待确认问题。没有写明的负责人和时间请留空。&#10;&#10;大家同意周六下午两点在书店二楼办读书会，限 24 人。&#10;小林负责发布报名页，截至周三。&#10;阿宁负责整理书单。&#10;还要准备签到表。&#10;是否开放候补报名待确认。"><i data-icon="file"></i>整理笔记</button>
             <button data-prompt="设计一场 45 分钟的团队技术分享，主题是如何定位慢请求。列出议程和每一节的演示内容。"><i data-icon="calendar"></i>制定计划</button>
-            <button data-prompt="请用 Python 写一个小工具，按时长汇总 CSV 里的请求记录，并附一组可运行的测试。"><i data-icon="code"></i>编写代码</button>
+            <button data-prompt="请用 Python 写一个小工具，按时长汇总 CSV 里的请求记录，并附一组可运行的测试。时长列为 duration_ms，按小于 100、100 到 499、至少 500 毫秒分组。"><i data-icon="code"></i>编写代码</button>
           </div>
           <p id="hint">Enter 发送，Shift + Enter 换行</p>
         </div>

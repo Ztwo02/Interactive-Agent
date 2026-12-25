@@ -1,5 +1,5 @@
 import {openInspector, closeInspector} from './inspector.js'
-import {request, stream, setToken} from './api.js'
+import {request, stream} from './api.js'
 import {node, el, icon, button, notice, ask, info, format} from './ui.js'
 
 const mobile = matchMedia('(max-width:820px)')
@@ -23,7 +23,6 @@ const guidable = () => current()?.can_guide && !chat.paused && !chat.stopping
 let config, sessions = [], chat, sid = '', priority = 'now', submitting = false, stopRequested = ''
 let feed, generation = 0, listVersion = 0, queueKey, traceCursor = 0, loaded = false
 let connected = false, refreshBusy = false, refreshAgain = false, wake
-let authOpen = false
 const draft = el('draft')
 
 function openTrace(open, remember=true) {
@@ -73,45 +72,18 @@ el('shell').classList.toggle('fold',localStorage.getItem('ia_rail')==='no')
 traceOverlay.onchange()
 
 function showError(error) {
-  if (error.status === 401) return login()
   notice(error.message)
-}
-function login() {
-  if (authOpen) return
-  authOpen = true
-  const field = node('input')
-  field.type = 'password'
-  field.autocomplete = 'current-password'
-  field.placeholder = '输入服务访问口令'
-  ask({title:'连接 Interactive Agent',field,lock:true,submit:'连接',
-    content:node('p','请输入服务端配置的访问口令。请勿输入模型 API Key。'),
-    action:async token => {
-      setToken(token)
-      try {
-        await loadConfig()
-        authOpen = false
-        setTimeout(start)
-      } catch (e) {
-        setToken('')
-        throw e
-      }
-    }})
 }
 function environment() {
   if (!config) return start()
   const body = node('div')
   body.append(info({
-    '运行模式':config.mode==='demo' ? '离线演练' : config.mode==='pi'?'Pi':'阿里云百炼',
     '模型':config.mode==='demo'?'未调用模型':config.model,
     '会话存储':config.storage==='mysql'?'MySQL':'SQLite',
     'Redis':config.redis?'已配置':'未配置', 'Kafka':config.kafka?'已配置':'未配置',
     '会话 ID': sid || null
   }))
-  body.append(node('p',config.mode==='demo'?'回答由本机演练程序生成，不消耗模型额度。':'模型及凭据由服务端环境配置。'))
-  if (sessionStorage.getItem('ia_access')) body.append(button('退出并清除会话口令', () => {
-    setToken('')
-    location.reload()
-  }))
+  if (config.mode==='demo') body.append(node('p','离线演练由本地规则生成回答，不消耗模型额度。'))
   ask({title:'运行环境',content:body,submit:'知道了'})
 }
 el('model').onclick = environment
@@ -201,7 +173,7 @@ async function connect(epoch) {
   setTimeout(() => connect(epoch),3000)
 }
 async function refresh() {
-  if (!sid || authOpen) return
+  if (!sid) return
   if (refreshBusy) { refreshAgain = true; return }
   const epoch = generation
   refreshBusy = true
@@ -233,13 +205,13 @@ setInterval(() => {
   if (!connected || chat?.active_run_id || !loaded || chat?.queue.length) refresh()
 },1650)
 setInterval(() => {
-  if (!document.hidden && config && !authOpen) {
+  if (!document.hidden && config) {
     list().catch(showError)
     refresh()
   }
 },14000)
 document.addEventListener('visibilitychange',() => {
-  if (!document.hidden && config && !authOpen) { refresh(); list().catch(showError) }
+  if (!document.hidden && config) { refresh(); list().catch(showError) }
 })
 
 const scroll = el('scroll')
@@ -476,7 +448,7 @@ function renderLogs() {
   readEvents()
 }
 el('inspect').onclick = () => {
-  if (chat?.runs.length) openInspector(sid,chat.title,config,showError)
+  if (chat?.runs.length) openInspector(sid,chat.title,config)
 }
 
 function paint(initial=false) {
@@ -502,10 +474,14 @@ function updateTools() {
   const locked = !loaded || !config || submitting || pending
   draft.disabled = !loaded || !config
   draft.readOnly = submitting || pending
-  draft.placeholder = !chat?.runs.length ? '输入问题，或描述一项任务…' : '继续对话…'
+  draft.placeholder = chat?.runs.length ? '继续对话…' :
+    config?.mode==='demo' ? '选择下方示例，编辑后发送…' : '输入问题，或描述一项任务…'
   el('uncertain').hidden = !pending
   el('retry').disabled = el('dismiss').disabled = submitting
   const empty = !draft.value.trim()
+  const last = chat?.runs.at(-1)
+  el('brief').hidden = config?.mode!=='demo' || locked || waiting || !empty ||
+    last?.status!=='done' || !last.text.includes('加购') || !last.answer.startsWith('| 指标 |')
   el('send').disabled = locked || empty
   const label = waiting ? '排队发送' : '发送'
   el('send').title = label
@@ -551,6 +527,7 @@ document.addEventListener('keydown',e => {
   else closeOverlay()
 })
 for (const b of document.querySelectorAll('[data-prompt]')) b.onclick = () => {
+  if (draft.disabled || draft.readOnly) return
   draft.value = b.dataset.prompt
   draft.focus()
   draft.dispatchEvent(new Event('input'))
@@ -599,7 +576,7 @@ async function submit(intent) {
     list().catch(showError)
   } catch (e) {
     if (intent.sid && (!e.status || e.status>=500)) retries.set(intent.sid,intent)
-    else if (e.status!==401) retries.delete(intent.sid)
+    else retries.delete(intent.sid)
     if (sid===intent.sid && e.status===409) await refresh()
     if (el('modal').open) throw e
     showError(e)
@@ -628,12 +605,12 @@ el('dismiss').onclick = () => {
 }
 async function loadConfig() {
   config=await request('/config')
-  const label = config.mode==='demo' ? '离线演练' : (config.mode==='pi'?'Pi':'百炼')+' · '+config.model
+  const label = config.mode==='demo' ? '离线演练' : config.model
+  el('demoIntro').hidden = config.mode!=='demo'
   el('model').querySelector('span').textContent = label
   el('model').title=label+' · 查看运行环境'
-  const pi = config.mode==='pi'
-  const now = pi ? '当前步骤后补充' : '立即补充'
-  const next = pi ? '本轮结束后补充' : '下一步补充'
+  const now = config.mode==='demo' ? '立即补充' : '当前步骤后补充'
+  const next = config.mode==='demo' ? '下一步补充' : '本轮结束后补充'
   document.querySelector('[data-priority=now] span').textContent = now
   document.querySelector('[data-priority=next] span').textContent = next
 }
@@ -644,11 +621,9 @@ async function start() {
     const last=localStorage.getItem('ia_session')
     select(sessions.some(s=>s.id===last) ? last : '')
   } catch (e) {
-    if (e.status===401) login()
-    else {
-      el('model').querySelector('span').textContent='重新连接'
-      notice(e.message)
-    }
+    config = null
+    el('model').querySelector('span').textContent='重新连接'
+    showError(e)
   }
 }
 start()

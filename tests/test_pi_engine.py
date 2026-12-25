@@ -62,12 +62,12 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
     async def emit(self, rid, kind, data):
         self.events.append((rid, kind, data))
 
-    async def start(self, fake=True):
+    async def start(self, fake=True, model="test-only"):
         if fake:
             mock = patch("backend.pi_engine._launch", return_value=self.fake)
             mock.start()
             self.addCleanup(mock.stop)
-        self.task = asyncio.create_task(PiEngine("test-only").run(
+        self.task = asyncio.create_task(PiEngine(model).run(
             "host", "!never-a-shell-command", [], self.control, self.emit))
         if fake:
             await self.wait(lambda: len(self.fake.sent) == 1)
@@ -155,6 +155,41 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["input_tokens"])
         self.assertIsNone(result["output_tokens"])
 
+    async def test_host_failure_survives_successful_guidance(self):
+        await self.start()
+        self.guide("guide", "now")
+        await self.wait(lambda: len(self.fake.sent) == 2)
+        self.fake.accept(1)
+        self.fake.send(type="message_end", message={
+            "role": "assistant", "content": [], "stopReason": "error",
+            "errorMessage": '400 {"code":"Arrearage","message":"sensitive-diagnostic"}',
+        })
+        self.fake.echo(1)
+        self.fake.answer("guide succeeded")
+        self.fake.send(type="agent_settled", aborted=False)
+        with self.assertRaises(RuntimeError):
+            await asyncio.wait_for(self.task, 2)
+        self.assertEqual([(r, d.get("error_code")) for r, k, d in self.events if k == "result"],
+                         [("host", "Arrearage"), ("guide", None)])
+        self.assertNotIn("sensitive-diagnostic", repr(self.events))
+
+    async def test_guide_failure_does_not_fail_the_answered_host(self):
+        await self.start()
+        self.guide("guide", "next")
+        await self.wait(lambda: len(self.fake.sent) == 2)
+        self.fake.accept(1)
+        self.fake.answer("host succeeded")
+        self.fake.echo(1)
+        self.fake.send(type="message_end", message={
+            "role": "assistant", "content": [], "stopReason": "error",
+            "errorMessage": "401 sensitive-diagnostic",
+        })
+        self.fake.send(type="agent_settled", aborted=False)
+        await asyncio.wait_for(self.task, 2)
+        self.assertEqual([(r, d.get("error_code")) for r, k, d in self.events if k == "result"],
+                         [("host", None), ("guide", "InvalidApiKey")])
+        self.assertNotIn("sensitive-diagnostic", repr(self.events))
+
     async def test_abort_and_free_child(self):
         await self.start()
         self.control.put_nowait({"stop": True})
@@ -166,7 +201,7 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
     def test_config_isolated_and_credentials_not_saved(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ, DASHSCOPE_API_KEY="fake-test-credential", IA_PI_BASE_URL="",
-            NODE_OPTIONS="untrusted", IA_ACCESS_TOKEN="other-token",
+            IA_PROVIDER="bailian", IA_MODEL="", NODE_OPTIONS="untrusted", IA_ACCESS_TOKEN="other-token",
         ):
             folder = Path(tmp)
             env = _configure(folder, "test-only")
@@ -183,7 +218,41 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipUnless(os.getenv("IA_PI_TESTS") == "1", "Requires local Pi and loopback ports")
     async def test_real_pi_steers_before_follow_up(self):
-        calls = []
+        await self.gateway_trial("bailian", "/compatible-mode/v1", "deepseek-v4.1-flash-1214")
+
+    @unittest.skipUnless(os.getenv("IA_PI_TESTS") == "1", "Requires local Pi and loopback ports")
+    async def test_real_pi_deepseek_direct(self):
+        await self.gateway_trial("deepseek", "", "deepseek-flash")
+
+    @unittest.skipUnless(os.getenv("IA_PI_TESTS") == "1", "Requires local Pi and loopback ports")
+    async def test_real_pi_billing_error_is_sanitized(self):
+        async def reject(reader, writer):
+            try:
+                await reader.readuntil(b"\r\n\r\n")
+                body = json.dumps({"error": {
+                    "message": "Account in arrears, sensitive-diagnostic",
+                    "type": "Arrearage", "code": "Arrearage",
+                }}).encode()
+                writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
+                             + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+                await writer.drain()
+            finally:
+                writer.close()
+
+        server = await asyncio.start_server(reject, "127.0.0.1", 0)
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/compatible-mode/v1"
+        async with server:
+            with patch.dict(os.environ, IA_PI_BASE_URL=url, IA_PROVIDER="bailian", IA_MODEL="",
+                            DASHSCOPE_API_KEY="synthetic-test-key", DEEPSEEK_API_KEY=""):
+                with self.assertRaises(RuntimeError):
+                    await asyncio.wait_for(PiEngine("test").run("host", "ping", [], self.control, self.emit), 12)
+        result, = [data for _, kind, data in self.events if kind == "result"]
+        self.assertEqual(result.get("error_code"), "Arrearage")
+        self.assertNotIn("sensitive-diagnostic", repr(self.events))
+        self.assertNotIn("synthetic-test-key", repr(self.events))
+
+    async def gateway_trial(self, provider, prefix, model):
+        calls, requests = [], []
         first, proceed = asyncio.Event(), asyncio.Event()
 
         async def gateway(reader, writer):
@@ -192,6 +261,7 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
                 size = int(next(line.partition(b":")[2] for line in headers.lower().splitlines()
                                 if line.startswith(b"content-length:")))
                 body = json.loads(await reader.readexactly(size))
+                requests.append(headers.lower().splitlines())
                 index = len(calls)
                 calls.append(body)
                 if index == 0:
@@ -206,7 +276,7 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
                 ]
                 for chunk in chunks:
                     data = dict(id=f"msg-{index}", object="chat.completion.chunk", created=123,
-                                model="test-only", **chunk)
+                                model=model, **chunk)
                     writer.write(("data: " + json.dumps(data) + "\n\n").encode())
                 writer.write(b"data: [DONE]\n\n")
                 await writer.drain()
@@ -214,11 +284,12 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
                 writer.close()
 
         server = await asyncio.start_server(gateway, "127.0.0.1", 0)
-        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}{prefix}"
         async with server:
-            with patch.dict(os.environ, IA_PI_BASE_URL=url, DASHSCOPE_API_KEY="local-test-only"):
+            with patch.dict(os.environ, IA_PI_BASE_URL=url, IA_PROVIDER=provider, IA_MODEL=model,
+                            DASHSCOPE_API_KEY="test-bailian", DEEPSEEK_API_KEY="test-deepseek"):
                 try:
-                    await self.start(fake=False)
+                    await self.start(fake=False, model=model)
                     await asyncio.wait_for(first.wait(), 10)
                     self.guide("later", "next")
                     self.guide("urgent", "now")
@@ -228,7 +299,14 @@ class PiTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     proceed.set()
         self.assertEqual(len(calls), 3)
-        self.assertTrue(all(not body.get("tools") for body in calls))
+        for headers, body in zip(requests, calls):
+            self.assertEqual(headers[0].split()[1], f"{prefix}/chat/completions".encode())
+            self.assertEqual([h for h in headers if h.startswith(b"authorization:")],
+                             [f"authorization: bearer test-{provider}".encode()])
+            self.assertEqual(body["model"], model)
+            self.assertNotIn("test-bailian", str(body))
+            self.assertNotIn("test-deepseek", str(body))
+            self.assertFalse(body.get("tools"))
         self.assertEqual([(r, d["text"]) for r, k, d in self.events if k == "delta"],
                          [("host", "response 0"), ("urgent", "response 1"), ("later", "response 2")])
         self.assertEqual([(r, d["input_tokens"], d["output_tokens"])

@@ -228,7 +228,7 @@ def test_conversion_racing_release_can_only_take_one_path(store, sid):
                 return  # Handoff won. The row was promoted before it could be converted.
 
     race(2, contender)
-    # Even when conversion wins, the worker never polled, so no SDK write is possible.
+    # Even when conversion wins, the worker never polled, so no Pi command can have been written.
     assert d.claim("worker-b").rid == rid
     assert not store.snapshot(sid)["queue"]
     assert len([e for e in store.events(sid, rid=rid) if e["kind"] == "promoted"]) == 1
@@ -352,3 +352,20 @@ def test_only_one_write_in_flight_and_history_uses_echo_order(store, sid):
     d.finish(job, "done")
     submit(store, sid, "another")
     assert [x["content"] for x in d.claim("worker-b").history if x["role"] == "assistant"] == [b, a]
+
+
+def test_known_failure_is_shown_only_for_the_affected_run(store, sid):
+    d, job = active(store, sid)
+    guide = submit(store, sid, "later", target_run_id=job.rid, priority="next")
+    queued = submit(store, sid, "queued")
+    assert d.controls(job, False)[0]["run_id"] == guide
+    d.emit(job, guide, "written", {"priority": "next"})
+    d.emit(job, job.rid, "result", {"is_error": True, "error_code": "Arrearage"})
+    d.emit(job, guide, "echo", {})
+    d.emit(job, guide, "result", {"is_error": True, "error_code": "RateLimit"})
+    d.finish(job, "failed", "generic")
+    records = runs(store, sid)
+    assert "Arrearage" in records[job.rid]["error"]
+    assert "限流" in records[guide]["error"]
+    assert records[queued]["error"] is None
+    assert [e["run_id"] for e in store.events(sid) if e["kind"] == "promoted"] == [queued]

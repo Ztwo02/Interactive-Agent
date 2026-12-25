@@ -1,11 +1,8 @@
-const tokenKey = 'ia_access'
-export function setToken(token) { sessionStorage.setItem(tokenKey,token) }
-function headers() {
-  const token = sessionStorage.getItem(tokenKey)
-  return token ? {Authorization:'Bearer ' + token} : {}
-}
+// Discard the tab credential stored by earlier releases on the next page load.
+try { sessionStorage.removeItem('ia_access') } catch { /* storage may be disabled */ }
+
 export async function request(path, method='GET', data, key) {
-  const h = headers()
+  const h = {}
   if (data !== undefined) h['Content-Type'] = 'application/json'
   if (key) h['Idempotency-Key'] = key
   let res
@@ -19,7 +16,7 @@ export async function request(path, method='GET', data, key) {
   const value = res.status === 204 ? null : await res.json().catch(() => null)
   if (!res.ok) {
     const detail = typeof value?.detail === 'string' ? value.detail : ''
-    const error = new Error(res.status === 401 ? '访问口令无效，请重新输入' :
+    const error = new Error(res.status === 401 ? '服务拒绝访问，请检查服务端或代理的访问设置' :
       res.status === 409 ? (detail || '状态已改变，已重新读取对话') :
       detail || '请求未完成 (' + res.status + ')')
     error.status = res.status
@@ -29,10 +26,9 @@ export async function request(path, method='GET', data, key) {
   return value
 }
 
-// Use fetch so the bearer never appears in URLs. Reconnect from the snapshot
-// cursor via the caller, including when a proxy closes the stream.
+// Reconnect from the last snapshot cursor, even when a proxy closes the stream.
 export async function stream(path, signal, changed, connected) {
-  const res = await fetch('/api' + path,{signal,headers:headers(),cache:'no-store'})
+  const res = await fetch('/api' + path,{signal,cache:'no-store'})
   if (!res.ok || !res.body) throw new Error('事件流暂不可用')
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   connected()

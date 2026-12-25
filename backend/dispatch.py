@@ -5,6 +5,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from .models import Chat, Run
+from .providers import PROVIDER_ERRORS
 from .store import Job, LostLease, arrange, promote, record, waiting
 
 
@@ -95,9 +96,11 @@ class Dispatcher:
                     count = data.get(name)
                     if isinstance(count, int) and count >= 0:
                         setattr(r, name, (getattr(r, name) or 0) + count)
+                if data.get("is_error"):
+                    r.error = PROVIDER_ERRORS.get(data.get("error_code"))
                 if r.kind == "guide":
                     r.status = "failed" if data.get("is_error") else "done"
-                    if data.get("is_error"):
+                    if data.get("is_error") and not r.error:
                         r.error = "此段回答未完成，请查看运行记录。"
             elif kind in ("unknown", "rejected"):
                 r.status = kind
@@ -122,6 +125,8 @@ class Dispatcher:
     @staticmethod
     def _close(db, c, status, error):
         r = db.get(Run, c.active)
+        if status == "failed" and r.error:
+            error = r.error
         r.status, r.ready, r.error = status, False, error
         c.paused = status == "unknown"
         record(db, c, r, status, error=error)

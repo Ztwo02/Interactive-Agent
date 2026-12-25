@@ -8,7 +8,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .config import Settings
 from .dispatch import Dispatcher
-from .engine import Engine, Stopped
+from .engine import Stopped, run_demo
+from .pi_engine import PiEngine
 from .store import LostLease, Store
 from .transport import Mailbox
 
@@ -17,11 +18,7 @@ log = logging.getLogger(__name__)
 
 async def execute(dispatch, job, mailbox):
     cfg = dispatch.store.cfg
-    if cfg.mode == "pi":
-        from .pi_engine import PiEngine
-        engine = PiEngine(cfg.model)
-    else:
-        engine = Engine(cfg.mode, cfg.model)
+    run = PiEngine(cfg.model, cfg.gateway).run if cfg.mode == "pi" else run_demo
     controls = asyncio.Queue()
 
     async def emit(rid, kind, data):
@@ -43,7 +40,7 @@ async def execute(dispatch, job, mailbox):
             await mailbox.wait(job.worker)
 
     monitor = asyncio.create_task(feed())
-    task = asyncio.create_task(engine.run(job.rid, job.text, job.history, controls, emit))
+    task = asyncio.create_task(run(job.rid, job.text, job.history, controls, emit))
     status, reason = "done", None
     try:
         async with asyncio.timeout(cfg.timeout):
@@ -59,7 +56,9 @@ async def execute(dispatch, job, mailbox):
         status, reason = "failed", "本轮运行超时，请检查模型与网络设置。"
     except Exception as exc:
         log.warning("Engine failed for run %s (%s)", job.rid, type(exc).__name__)
-        status, reason = "failed", "本轮执行失败，请检查运行引擎、模型和授权。"
+        status = "failed"
+        reason = ("本轮执行失败，请检查 Pi 安装、模型名称和服务商授权。" if cfg.mode == "pi"
+                  else "离线演练未完成，请重试或检查本地服务。")
     finally:
         monitor.cancel()
         task.cancel()
@@ -93,7 +92,7 @@ async def serve(store):
 
 
 async def main():
-    store = Store(Settings.read())
+    store = Store(Settings.read(worker=True))
     await asyncio.to_thread(store.initialize)
     task = asyncio.create_task(serve(store))
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)

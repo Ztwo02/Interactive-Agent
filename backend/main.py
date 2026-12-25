@@ -2,9 +2,11 @@
 import asyncio
 from contextlib import asynccontextmanager
 import json
+from ipaddress import IPv4Address
+from pathlib import Path
+import re
 from secrets import compare_digest
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -66,10 +68,33 @@ class Stop(Body):
     run_id: Identifier
 
 
+_LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.IGNORECASE)
+
+
+def _docker_gateway(routes=Path("/proc/net/route")):
+    """Docker forwards the loopback-only published port from its bridge gateway."""
+    try:
+        gateways = set()
+        for line in routes.read_text(encoding="ascii").splitlines()[1:]:
+            fields = line.split()
+            if fields[1] == "00000000" and int(fields[3], 16) & 3 == 3:
+                ip = IPv4Address(bytes.fromhex(fields[2])[::-1])
+                if ip.is_private and not ip.is_unspecified:
+                    gateways.add(str(ip))
+        if len(gateways) == 1:
+            return gateways.pop()
+    except (OSError, IndexError, ValueError):
+        pass
+    raise RuntimeError("无法确定 Docker 网桥地址，请检查本机 Compose 网络配置。")
+
+
 def create_app(settings=None):
     @asynccontextmanager
     async def lifespan(app):
         cfg = settings or Settings.read()
+        app.state.local_peers = {"127.0.0.1", "::1"}
+        if cfg.docker_loopback and not cfg.access_token:
+            app.state.local_peers.add(_docker_gateway())
         store = app.state.store = Store(cfg)
         mailbox = app.state.mailbox = Mailbox(cfg)
         app.state.inspection_lock = asyncio.Lock()
@@ -93,18 +118,20 @@ def create_app(settings=None):
 
     def access(request: Request):
         token = app.state.store.cfg.access_token
+        host = request.headers.get("host", "")
         origin = request.headers.get("origin")
-        if origin and urlsplit(origin).netloc != request.headers.get("host"):
+        if (len(request.headers.getlist("host")) != 1
+                or len(request.headers.getlist("origin")) > 1
+                or request.headers.get("sec-fetch-site") == "cross-site"
+                or (origin is not None and origin not in (f"http://{host}", f"https://{host}"))):
             raise HTTPException(403, "仅支持同源访问。")
         if token:
             auth = request.headers.get("authorization", "")
             if not compare_digest(auth.encode(), f"Bearer {token}".encode()):
-                raise HTTPException(401, "请输入访问口令。")
-        else:
-            loopback = {"localhost", "127.0.0.1", "::1"}
-            if (not request.client or request.client.host not in loopback
-                    or request.url.hostname not in loopback):
-                raise HTTPException(403, "远程访问前请设置 IA_ACCESS_TOKEN。")
+                raise HTTPException(401, "服务拒绝访问，请检查服务端或代理的访问设置。")
+        elif (not request.client or request.client.host not in app.state.local_peers
+              or not _LOCAL_HOST.fullmatch(host)):
+            raise HTTPException(403, "此工作区仅允许从本机访问。")
 
     router = APIRouter(prefix="/api", dependencies=[Depends(access)])
 

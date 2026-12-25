@@ -287,7 +287,6 @@ async function load(key,refresh=false) {
     el('dataset').replaceChildren()
     el('viewDescription').textContent='读取失败'
     el('dataState').textContent=e.message
-    if (e.status===401) { const denied=scope.onError; closeInspector(); denied(e) }
   } finally {
     if (epoch===version) {
       el('reloadData').disabled=false
@@ -296,8 +295,8 @@ async function load(key,refresh=false) {
   }
 }
 
-export function openInspector(sid,title,config,onError) {
-  scope={sid,config,onError,title:document.title}
+export function openInspector(sid,title,config) {
+  scope={sid,config,title:document.title}
   el('scopeName').textContent=title
   el('inspector').hidden=false
   el('shell').inert=true
