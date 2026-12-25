@@ -1,0 +1,80 @@
+name: interactive-agent
+
+x-app: &app
+  image: interactive-agent:local
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  stop_grace_period: 60s
+  environment:
+    IA_DATABASE_URL: "mysql+pymysql://interactive_agent:${IA_DB_PASSWORD:?set IA_DB_PASSWORD}@mysql:3306/interactive_agent?charset=utf8mb4"
+    IA_REDIS_URL: redis://redis:6379/0
+    IA_EMBED_WORKER: "0"
+    IA_ACCESS_TOKEN: "${IA_ACCESS_TOKEN:?set IA_ACCESS_TOKEN}"
+    IA_MODE: "${IA_MODE:-demo}"
+    IA_MODEL: "${IA_MODEL:-}"
+    IA_PI_BASE_URL: "${IA_PI_BASE_URL:-}"
+    IA_BASE_URL: "${IA_BASE_URL:-}"
+    DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
+    IA_KAFKA_BOOTSTRAP: "${IA_KAFKA_BOOTSTRAP:-}"
+    IA_KAFKA_TOPIC: "${IA_KAFKA_TOPIC:-interactive.events}"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: interactive_agent
+      MYSQL_USER: interactive_agent
+      MYSQL_PASSWORD: "${IA_DB_PASSWORD:?set IA_DB_PASSWORD}"
+      MYSQL_ROOT_PASSWORD: "${IA_DB_ROOT_PASSWORD:?set IA_DB_ROOT_PASSWORD}"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql -h127.0.0.1 -u"$${MYSQL_USER}" "$${MYSQL_DATABASE}" -e "SELECT 1"']
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 20s
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    <<: *app
+    build: .
+    pull_policy: build
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${IA_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 10s
+  worker:
+    <<: *app
+    pull_policy: never
+    command: ["python", "-m", "backend.worker"]
+    deploy:
+      replicas: 2
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  redis-data:

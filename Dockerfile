@@ -1,0 +1,31 @@
+FROM node:24-bookworm-slim AS pi
+RUN npm install -g --omit=dev @earendil-works/pi-coding-agent@1.10.0 \
+    && pi --version
+
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/home/interactive-agent
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates git \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 interactive-agent \
+    && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/interactive-agent interactive-agent
+
+COPY --from=pi /usr/local/bin/node /usr/local/bin/node
+COPY --from=pi /usr/local/lib/node_modules/@earendil-works/ /usr/local/lib/node_modules/@earendil-works/
+RUN ln -s /usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js /usr/local/bin/pi \
+    && pi --version
+
+WORKDIR /app
+RUN install -d -o 10001 -g 10001 -m 0700 /app/data
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/ ./backend/
+COPY frontend/ ./frontend/
+
+USER 10001:10001
+EXPOSE 8000
+CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

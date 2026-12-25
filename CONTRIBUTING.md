@@ -1,0 +1,22 @@
+# 参与贡献
+
+先创建独立分支，把改动限制在一个可以验证的行为上。提交前请确认没有包含个人对话、供应商返回原文、密钥、浏览器存储、数据库或部署凭证。
+
+## 开发环境
+
+按 [快速启动](README.md) 创建虚拟环境，并安装开发依赖。
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+for file in frontend/*.js; do node --input-type=module --check < "$file"; done
+```
+
+- API 修改要覆盖参数错误、跨会话访问和请求重试。涉及队列或 Worker 时，加上并发交接和失联用例。
+- UI 修改要附桌面和窄屏截图，检查键盘焦点、中文输入法、SSE 断线、版本冲突及用户草稿。
+- 测试真实 CLI 协议时，用 `IA_CLI_TESTS=1 IA_PI_TESTS=1 python -m pytest -q`。它们会在回环地址启动模拟服务并注入测试凭据。
+- MySQL 兼容测试只允许使用**一次性空测试库**。把 `IA_TEST_DATABASE_URL` 指向库名含 `test` 的空 MySQL 实例，再执行 `python -m pytest tests/test_dispatch.py -q`。这些测试会建表和删除测试表。
+
+## 提交要求
+
+说明待解决的问题、关键判断和验证命令。协议变更请同步维护 [API 文档](docs/architecture.md)。贡献者应有权提交所包含的全部代码和素材，并同意以本项目的 Apache-2.0 许可贡献。

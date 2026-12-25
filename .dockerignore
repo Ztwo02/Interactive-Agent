@@ -1,0 +1,16 @@
+**
+!requirements.txt
+!backend/
+backend/**
+!backend/**/*.py
+!frontend/
+frontend/**
+!frontend/**/*.html
+!frontend/**/*.css
+!frontend/**/*.js
+!frontend/**/*.mjs
+!frontend/**/*.svg
+!frontend/**/*.png
+!frontend/**/*.webp
+!frontend/**/*.ico
+!frontend/**/*.woff2

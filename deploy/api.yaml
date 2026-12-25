@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: interactive-agent-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: interactive-agent
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: interactive-agent
+        app.kubernetes.io/component: api
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: localhost/interactive-agent:local
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: interactive-agent-runtime
+          env:
+            - name: IA_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: interactive-agent-runtime
+                  key: IA_ACCESS_TOKEN
+            - name: IA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: interactive-agent-runtime
+                  key: IA_DATABASE_URL
+            - name: IA_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: interactive-agent-runtime
+                  key: IA_REDIS_URL
+            - name: IA_EMBED_WORKER
+              value: "0"
+          ports:
+            - name: http
+              containerPort: 8000
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 4
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: interactive-agent-api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: interactive-agent
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f3f6fc">
+  <title>Interactive Agent · 对话</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <div id="shell">
+    <aside id="rail" aria-label="对话列表">
+      <div class="railHead">
+        <img src="/assets/mark.svg" width="34" height="32" alt=""><strong>Interactive Agent</strong>
+        <button class="icon" id="collapse" title="收起侧栏" data-icon="panel"></button>
+      </div>
+      <button id="new" class="primary"><i data-icon="plus"></i>新建对话</button>
+      <label class="search"><i data-icon="search"></i><input id="find" type="search" placeholder="搜索对话" aria-label="搜索对话"></label>
+      <div class="subhead">最近对话</div>
+      <nav id="history" aria-label="最近对话"></nav>
+      <button id="environment">
+        <i data-icon="box"></i><span>运行环境</span><i data-icon="right"></i>
+      </button>
+    </aside>
+    <main>
+      <header>
+        <button class="icon" id="expand" title="展开侧栏" data-icon="panel"></button>
+        <h1 id="title">新对话</h1>
+        <button class="icon" id="rename" data-icon="pen" hidden title="重命名对话"></button>
+        <button id="toggleTrace" aria-controls="trace" aria-expanded="false"><i data-icon="activity"></i>运行记录</button>
+      </header>
+      <div id="content" class="start">
+        <div id="scroll">
+          <section class="measure" id="thread" aria-label="对话内容"></section>
+        </div>
+        <div id="controls" class="measure">
+          <div id="welcome">
+            <img src="/assets/mark.svg" alt="" width="68" height="63">
+            <h2>今天想做点什么？</h2>
+            <p>随时补充要求，或把下一件事排进队列。</p>
+          </div>
+          <button class="icon" id="jump" data-icon="down" title="回到最新消息" hidden></button>
+          <section id="waiting" aria-label="等待队列" hidden>
+            <div class="queueHead">
+              <button id="toggleQueue" aria-expanded="true" aria-controls="queue"><i data-icon="queue"></i><span></span><i data-icon="chevron"></i></button>
+              <span id="paused" hidden>已暂停</span>
+              <button class="link" id="resume" hidden>核查并恢复</button>
+            </div>
+            <ol id="queue"></ol>
+          </section>
+          <div id="progress" hidden>
+            <span class="pulse"></span><span id="active"></span>
+            <button id="stop"><i data-icon="stop"></i>停止</button>
+          </div>
+          <div id="uncertain" hidden role="alert">
+            <span>暂时无法确认提交结果</span>
+            <button id="retry" class="link">原样重试</button>
+            <button id="dismiss" class="link">放弃重试</button>
+          </div>
+          <div class="composer">
+            <textarea id="draft" maxlength="16000" rows="2" aria-label="消息内容" placeholder="输入消息…" disabled></textarea>
+            <div class="toolbar">
+              <button id="model" title="查看运行环境"><i data-icon="cpu"></i><span>正在连接…</span></button>
+              <div id="busyTools" hidden>
+                <div class="split">
+                  <button id="guide"><i data-icon="guide"></i>引导 <b id="priority">now</b></button>
+                  <button id="priorityToggle" data-icon="chevron" title="选择引导时机" aria-expanded="false" aria-controls="choices"></button>
+                  <div id="choices" hidden>
+                    <button data-priority="now"><b>now</b><span>立即补充</span><i data-icon="check"></i></button>
+                    <button data-priority="next"><b>next</b><span>下一步补充</span><i data-icon="check"></i></button>
+                  </div>
+                </div>
+              </div>
+              <button id="send" class="primary" disabled><i data-icon="up"></i><span>发送</span></button>
+            </div>
+          </div>
+          <div id="examples">
+            <button data-prompt="帮我规划一场 20 人的周末团建，列出活动安排和注意事项。"><i data-icon="calendar"></i>规划一次团建</button>
+            <button data-prompt="帮我把本周的工作梳理成一份周报。请先给出结构和需要准备的素材。"><i data-icon="file"></i>整理工作周报</button>
+            <button data-prompt="写一个 Python 脚本，统计当前文件夹内每类文件的数量和总大小，并逐步解释。"><i data-icon="code"></i>写一段代码</button>
+          </div>
+          <p id="hint">Enter 发送，Shift + Enter 换行</p>
+        </div>
+      </div>
+    </main>
+    <button id="shade" aria-label="关闭侧栏" hidden></button>
+    <aside id="trace" aria-label="运行记录" hidden>
+      <div class="railHead">
+        <strong>运行记录</strong>
+        <button class="icon" id="closeTrace" title="收起运行记录" data-icon="close"></button>
+      </div>
+      <div id="traceBody">
+        <p id="traceEmpty">发送消息后，在这里查看每次执行的状态、事件和用量。</p>
+        <div id="runs"></div>
+        <div id="streamHead" hidden><strong>事件流</strong><span id="live"></span></div>
+        <div id="events"></div>
+      </div>
+    </aside>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <dialog id="modal" aria-labelledby="modalTitle">
+    <form>
+      <h2 id="modalTitle"></h2>
+      <div id="modalBody"></div>
+      <p role="alert" id="error"></p>
+      <div class="actions">
+        <button type="button" id="cancel">取消</button>
+        <button class="primary" id="confirm">确定</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
