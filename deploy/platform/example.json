@@ -1,0 +1,25 @@
+{
+  "namespace": "ia-platform",
+  "cluster": "platform-a",
+  "workspace": "internal",
+  "release": "v1",
+  "image": "ia-platform:private-v1",
+  "network": "isolated",
+  "origin": "https://agent.internal",
+  "ingress_namespace": "ingress-nginx",
+  "model": "qwen3:8b",
+  "model_tokens": 512,
+  "topic": "ia.metadata.v2",
+  "objects_claim": "ia-documents",
+  "vectors_claim": null,
+  "enable_changes": false,
+  "enable_samples": false,
+  "tls_data": true,
+  "endpoints": {
+    "mysql": {"ip": "10.10.3.11", "host": "mysql.internal", "port": 3306},
+    "redis": {"ip": "10.10.3.12", "host": "redis.internal", "port": 6379},
+    "kafka": {"ip": "10.10.3.13", "host": "broker.internal", "port": 9093},
+    "target": {"ip": "10.10.3.14", "host": "trial.internal", "port": 6443},
+    "model": {"ip": "10.10.3.15", "host": "inference.internal", "port": 8443}
+  }
+}

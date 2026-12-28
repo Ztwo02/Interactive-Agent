@@ -1,0 +1,75 @@
+# Disposable local integration dependencies, bound to loopback. No cloud credentials.
+name: ia-trial
+services:
+  mysql:
+    image: mysql:8.4
+    command:
+      - --max-connections=100
+      - --innodb-buffer-pool-size=128M
+      - --performance-schema=OFF
+    environment:
+      MYSQL_DATABASE: ia_platform
+      MYSQL_USER: ia
+      MYSQL_PASSWORD: "${TRIAL_DB:?generate a trial profile}"
+      MYSQL_ROOT_PASSWORD: "${TRIAL_ROOT:?generate a trial profile}"
+      MYSQL_ROOT_HOST: localhost
+    volumes:
+      - trial-db:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    ports: ["127.0.0.1:13416:3306"]
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql -h127.0.0.1 -uia ia_platform -e "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      start_period: 25s
+      retries: 16
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDISCLI_AUTH: "${TRIAL_REDIS:?generate a trial profile}"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDISCLI_AUTH" > /tmp/local.conf
+        exec redis-server /tmp/local.conf --appendonly no --save ""
+    user: redis
+    ports: ["127.0.0.1:16491:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      CLUSTER_ID: f05CWnZiQk1MSUR0S2R4Vw
+      KAFKA_HEAP_OPTS: "-Xmx256m -Xms128m"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: LOCAL://:29194,INTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: LOCAL://127.0.0.1:29194,INTERNAL://${TRIAL_KAFKA_HOST:-kafka}:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: LOCAL:PLAINTEXT,CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: "48"
+    ports: ["127.0.0.1:29194:29194"]
+    volumes:
+      - trial-events:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "127.0.0.1:29194", "--list"]
+      start_period: 25s
+      interval: 60s
+      timeout: 10s
+      retries: 3
+volumes:
+  trial-db: {}
+  trial-events: {}

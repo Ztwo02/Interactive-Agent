@@ -1,8 +1,11 @@
 **
 !requirements.txt
+!requirements-search.txt
 !backend/
 backend/**
 !backend/**/*.py
+!backend/**/*.mjs
+!backend/**/*.md
 !frontend/
 frontend/**
 !frontend/**/*.html

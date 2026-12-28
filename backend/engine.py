@@ -73,4 +73,5 @@ async def run_demo(host, text, history, control, emit):
         await emit(rid, "result", {
             "subtype": "error_during_execution" if interrupted else "success",
             "is_error": interrupted, "input_tokens": None, "output_tokens": None,
+            **({"interrupted_by": guide} if interrupted else {}),
         })

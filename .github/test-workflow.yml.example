@@ -31,11 +31,18 @@ jobs:
           node-version: 24
       - name: Validate browser modules
         run: |
-          for file in frontend/*.js; do node --input-type=module --check < "$file"; done
+          node --test tests/composer.test.mjs
+          for file in frontend/*.js backend/*.mjs; do node --input-type=module --check < "$file"; done
       - name: Validate local deployment
-        env:
-          IA_DB_PASSWORD: test-only
-          IA_DB_ROOT_PASSWORD: test-only
         run: |
+          export IA_DB_PASSWORD="$(openssl rand -hex 24)"
+          export IA_DB_ROOT_PASSWORD="$(openssl rand -hex 24)"
           docker compose config --quiet
           docker compose -f compose.yaml -f deploy/kafka.compose.yaml config --quiet
+          python -m deploy.trial.prepare
+          docker compose -p ia-project-lab --env-file data/trial/compose.env -f deploy/trial/stack.yaml config --quiet
+      - name: Render the project deployment without cluster access
+        run: |
+          for phase in base upgrade init services; do
+            python deploy/platform/render.py deploy/platform/example.json "$phase" > "$RUNNER_TEMP/$phase.json"
+          done

@@ -10,36 +10,23 @@ from uuid import uuid4
 
 import pytest
 from redis.exceptions import RedisError
-from sqlalchemy import inspect
-from sqlalchemy.engine import make_url
+from platform_helpers import disposable
 
 from backend.config import Settings
 from backend.dispatch import Dispatcher
-from backend.models import Base
 from backend.store import Conflict, LostLease, Store
 from backend.transport import Mailbox, advance_cursor, export_events, next_batch
 
 
 @pytest.fixture
 def store(tmp_path):
-    # Never derive a test target from application configuration or a .env file.
-    url = os.getenv("IA_TEST_DATABASE_URL")
-    if url:
-        parsed = make_url(url)
-        if parsed.get_backend_name() != "mysql" or "test" not in (parsed.database or "").lower():
-            pytest.fail("IA_TEST_DATABASE_URL requires an empty MySQL database with 'test' in its name")
-    db = Store(Settings(database=url or f"sqlite:///{tmp_path / 'dispatch.db'}"))
-    try:
-        if url and inspect(db.engine).get_table_names():
-            pytest.fail("Refusing to run in a database that already has tables")
-        db.initialize()
+    with disposable(tmp_path) as cfg:
+        db = Store(Settings(database=cfg.database))
         try:
+            db.initialize()
             yield db
         finally:
-            if url:
-                Base.metadata.drop_all(db.engine)
-    finally:
-        db.engine.dispose()
+            db.engine.dispose()
 
 
 @pytest.fixture
@@ -74,6 +61,30 @@ def race(count, fn):
 
     with ThreadPoolExecutor(max_workers=count) as pool:
         return list(pool.map(contender, range(count)))
+
+
+def test_repeated_two_worker_handoff(store):
+    """Each iteration has a new chat and two distinct queued rows, not a replay of one race."""
+    for iteration in range(int(os.getenv("IA_RACE_ROUNDS", "2"))):
+        sid = store.create(f"claim-{iteration}")["id"]
+        ids = [submit(store, sid, k) for k in ("A", "B", "C")]
+        for index, rid in enumerate(ids):
+            contenders = race(2, lambda i: Dispatcher(store).claim(f"worker-{i}"))
+            job, = [j for j in contenders if j]
+            assert job.rid == rid
+            assert store.snapshot(sid)["queue"] == ids[index+1:]
+
+            def release(_):
+                try:
+                    Dispatcher(store).finish(job, "done")
+                    return 1
+                except LostLease:
+                    return 0
+            assert sum(race(2, release)) == 1
+            after = store.snapshot(sid)
+            assert after["active_run_id"] == (ids[index+1] if index < 2 else None)
+            assert after["queue"] == ids[index+2:]
+        assert [e["run_id"] for e in store.events(sid) if e["kind"] == "promoted"] == ids[1:]
 
 
 def test_simultaneous_claim_and_finish_promote_exactly_one_head(store, sid):

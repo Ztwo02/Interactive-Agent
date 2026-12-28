@@ -1,4 +1,4 @@
-"""HTTP and SSE endpoints for a single-user Interactive Agent workspace."""
+"""HTTP and SSE endpoints for local chat and private project workspaces."""
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -6,6 +6,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 import re
 from secrets import compare_digest
+from uuid import uuid4
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
@@ -14,8 +15,10 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import text as sql
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .config import ROOT, Settings
+from . import change_api, identity, ingest, knowledge_api, project_api
 from .inspector import inspect_session
 from .store import Conflict, Store
 from .transport import Mailbox, relay
@@ -54,6 +57,10 @@ class Guidance(Body):
 
 class Revision(Body):
     version: int = Field(ge=0)
+
+
+class Resume(Revision):
+    review: str | None = Field(None, max_length=256)
 
 
 class Order(Revision):
@@ -101,9 +108,11 @@ def create_app(settings=None):
         tasks = []
         try:
             await asyncio.to_thread(store.initialize)
-            if cfg.embedded:
+            if cfg.embedded and not cfg.restore:
                 tasks.append(asyncio.create_task(serve(store)))
-            if cfg.kafka:
+                if cfg.platform:
+                    tasks.append(asyncio.create_task(ingest.serve(store)))
+            if cfg.kafka and not cfg.restore and (not cfg.platform or cfg.embedded):
                 tasks.append(asyncio.create_task(relay(store)))
             yield
         finally:
@@ -117,6 +126,8 @@ def create_app(settings=None):
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     def access(request: Request):
+        if app.state.store.cfg.platform:
+            raise Conflict("此部署需要个人登录和项目路径。", 404)
         token = app.state.store.cfg.access_token
         host = request.headers.get("host", "")
         origin = request.headers.get("origin")
@@ -133,19 +144,52 @@ def create_app(settings=None):
               or not _LOCAL_HOST.fullmatch(host)):
             raise HTTPException(403, "此工作区仅允许从本机访问。")
 
-    router = APIRouter(prefix="/api", dependencies=[Depends(access)])
+    router = APIRouter()
+
+    def error(message, status):
+        codes = {401: "sign_in", 403: "forbidden", 404: "not_found", 409: "conflict",
+                 422: "invalid", 429: "limited", 503: "unavailable"}
+        return JSONResponse({"detail": message, "code": codes.get(status, "request_failed"),
+                             "retryable": status in (429, 503), "trace_id": identity.trace_id.get()},
+                            status_code=status)
 
     @app.exception_handler(Conflict)
     async def conflict(_, exc):
-        return JSONResponse({"detail": exc.reason}, status_code=exc.code)
+        return error(exc.reason, exc.code)
+
+    @app.exception_handler(change_api.ToolError)
+    async def tool_error(_, exc):
+        return error(str(exc), 409)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(_, exc):
-        return JSONResponse({"detail": "请检查请求参数、消息内容和提交编号。"}, status_code=422)
+        return error("请检查请求参数、消息内容和提交编号。", 422)
+
+    @app.exception_handler(IntegrityError)
+    async def concurrent(_, exc):
+        return error("记录已变化，请刷新后重试。", 409)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def unavailable(_, exc):
+        return error("暂时无法访问数据存储。", 503)
 
     @app.middleware("http")
     async def headers(request, call_next):
-        res = await call_next(request)
+        trace = str(uuid4())
+        token = identity.trace_id.set(trace)
+        try:
+            length = request.headers.get("content-length", "")
+            if (request.url.path.endswith("/knowledge/files") and request.method == "POST"
+                    and (not re.fullmatch("[0-9]{1,10}", length) or int(length) > 31*1024*1024)):
+                res = error("请提交带有明确长度且不超过 30 MB 的单份资料。", 413)
+            elif (app.state.store.cfg.restore and request.method not in ("GET", "HEAD")
+                    and request.url.path not in ("/api/v2/auth/login", "/api/v2/auth/logout")):
+                res = error("恢复核查中，暂时只读。", 403)
+            else:
+                res = await call_next(request)
+        finally:
+            identity.trace_id.reset(token)
+        res.headers["X-Trace-ID"] = trace
         res.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -155,6 +199,12 @@ def create_app(settings=None):
         res.headers["Cache-Control"] = "no-store"
         return res
 
+    @app.get("/startupz")
+    @app.get("/livez")
+    async def live():
+        return {"status": "ok"}
+
+    @app.get("/readyz")
     @app.get("/api/health")
     def health():
         with app.state.store.engine.connect() as con:
@@ -220,7 +270,7 @@ def create_app(settings=None):
         row = await asyncio.to_thread(app.state.store.submit, sid, key, body.model_dump(exclude_none=True))
         if row["status"] in ("pending", "guiding"):
             await app.state.mailbox.signal(row["worker_id"], row["id"])
-        return {**row, "run_id": row["id"]}
+        return {**row, "run_id": row["id"], "session_id": sid}
 
     @router.post("/sessions/{sid}/messages", status_code=202)
     async def send(sid: Identifier, key: Key, body: Message):
@@ -243,8 +293,8 @@ def create_app(settings=None):
         return app.state.store.edit(sid, body.version, order=body.run_ids)
 
     @router.post("/sessions/{sid}/queue/resume")
-    def resume(sid: Identifier, body: Revision):
-        return app.state.store.resume(sid, body.version)
+    def resume(sid: Identifier, body: Resume):
+        return app.state.store.resume(sid, body.version, body.review)
 
     @router.post("/sessions/{sid}/stop")
     def stop(sid: Identifier, body: Stop):
@@ -276,12 +326,25 @@ def create_app(settings=None):
                     if idle % 40 == 0:
                         yield ": heartbeat\n\n"
                     await asyncio.sleep(.25)
-                batch = await asyncio.to_thread(store.events, sid, cursor, run_id)
+                try:
+                    batch = await asyncio.to_thread(store.events, sid, cursor, run_id)
+                except Conflict:
+                    yield 'event: revoked\ndata: {}\n\n'
+                    return
 
         return StreamingResponse(frames(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
 
-    app.include_router(router)
+    app.add_api_route("/api/entry", project_api.entry, methods=["GET"])
+    app.include_router(router, prefix="/api", dependencies=[Depends(access)])
+    app.include_router(project_api.deployment)
+    scoped = APIRouter(prefix="/api/v2/projects/{pid}", dependencies=[
+        Depends(project_api.authenticated), Depends(project_api.member_only)])
+    scoped.include_router(router)
+    scoped.include_router(project_api.project_routes)
+    scoped.include_router(knowledge_api.router)
+    scoped.include_router(change_api.router)
+    app.include_router(scoped)
     app.mount("/assets", StaticFiles(directory=ROOT / "frontend"), name="assets")
 
     @app.get("/")

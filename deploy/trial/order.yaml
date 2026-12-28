@@ -1,0 +1,116 @@
+# Dedicated test business service. It receives no service account token.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ia-trial-order
+  labels:
+    interactive-agent.io/environment: test
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: ia-trial-order
+  name: order-api
+  labels: {interactive-agent.io/environment: test}
+spec:
+  replicas: 2
+  minReadySeconds: 2
+  progressDeadlineSeconds: 90
+  selector:
+    matchLabels: {app: order-api}
+  template:
+    metadata:
+      annotations:
+        interactive-agent.io/restart: initial
+      labels: {app: order-api}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: service
+        image: python:3.12-slim-bookworm
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        command: ["python", "-IB", "-c"]
+        args:
+        - |
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(200 if self.path == '/healthz' else 404)
+                  self.end_headers()
+                  self.wfile.write(b'order-api ready' if self.path == '/healthz' else b'')
+              def log_message(self, *args):
+                  pass
+          ThreadingHTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
+        ports: [{name: http, containerPort: 8080}]
+        resources:
+          requests: {cpu: 10m, memory: 20Mi}
+          limits: {cpu: 150m, memory: 64Mi}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 2
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-api
+  namespace: ia-trial-order
+spec:
+  selector: {app: order-api}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ia-reader
+  namespace: ia-trial-order
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ia-reader
+  namespace: ia-trial-order
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get"]
+  resourceNames: ["order-api"]
+- apiGroups: ["apps"]
+  resources: ["replicasets"]
+  verbs: ["list"]
+- apiGroups: [""]
+  resources: ["pods", "events", "resourcequotas"]
+  verbs: ["list"]
+- apiGroups: ["discovery.k8s.io"]
+  resources: ["endpointslices"]
+  verbs: ["list"]
+- apiGroups: ["autoscaling"]
+  resources: ["horizontalpodautoscalers"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ia-reader
+  namespace: ia-trial-order
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ia-reader
+subjects:
+- kind: ServiceAccount
+  name: ia-reader
+  namespace: ia-trial-order

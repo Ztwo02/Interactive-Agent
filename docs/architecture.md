@@ -1,5 +1,9 @@
 # 会话、执行与事件
 
+本文记录单人版的消息契约。项目模式保留输入、交接和事件顺序，访问路径改为 `/api/v2/projects/{pid}`，并额外检查登录、角色、成员版本和会话所有权。项目版的 Redis 键包含工作区，Kafka 只发脱敏元数据，用量按模型请求结算。
+
+[项目访问与交接](projects.md) · [私有推理](private-runtime.md) · [资料与检索](knowledge.md) · [变更申请和执行](changes.md) · [独立进程部署](../deploy/platform/README.md) · [恢复](recovery.md)
+
 一次对话由多个独立输入组成。每条输入在受理时取得一个 `run_id`。执行中的任务称为宿主，只有宿主拥有 Worker 租约。发给宿主的补充消息沿用它的执行进程和租约，保留自己的 Run ID。
 
 ```mermaid
@@ -44,12 +48,19 @@ sequenceDiagram
 | `ia_runs` | 独立输入、等待顺序、宿主关联、Worker、回答和用量 |
 | `ia_submissions` | 会话内提交键摘要及请求指纹。同键同参数返回同一 ID，内容变化返回 409 |
 | `ia_events` | 以会话 ID 和序号为主键的事件日志，支持重放与可选 Kafka 导出 |
+| `ia_steps`、`ia_model_attempts`、`ia_tool_calls` | 模型请求、用量与调用工具的执行记录 |
+| `ia_citations` | 资料片段与使用它的运行、步骤 |
+| `ia_change_previews`、`ia_changes`、`ia_change_revisions` | 发起变更的输入、预览及冻结的申请版本 |
+| `ia_approval_steps`、`ia_executions`、`ia_execution_attempts` | 审批结果、执行任务、提交尝试与核验记录 |
+| `ia_follow_up` | 验证后回到原会话的可选复查 |
 
-SSE 与查询接口直接读取同一份 SQL 日志。Kafka 启用时，API 后台任务会将启用期间写入的事件按 Run ID 分区导出。无 Run 的会话操作使用会话 ID。发送成功后才清除待发标志，发送结果不明会重试。订阅者要按 `event_id` 去重，跨分区按 `session_id + id` 重建顺序。数据库和事件日志不会自动清理，请自行设置存储保留策略。
+SSE 与查询接口直接读取同一份 SQL 日志。启用 Kafka 时只导出当时已标记为待发的事件。在单人工作区，API 按 Run ID 导出 v1 事件，没有 Run 时用会话 ID，消息可包含正文。项目模式的 v2 事件只导出白名单中的元数据，同一会话统一用 Session ID 作消息键。项目分离部署使用 `python -m backend.transport`，内嵌部署由应用后台任务发送。发送成功后才清除待发标志，发送结果不明会重试。订阅者要按 `event_id` 去重，跨分区按 `session_id + id` 重建顺序。数据库和事件日志不会自动清理，请自行设置存储保留策略。
 
 ## HTTP 调用
 
-前缀为 `/api/sessions/{sid}`。本机默认直接访问。显式配置 `IA_ACCESS_TOKEN` 后，由 API 客户端或完成身份验证的代理提供 `Authorization: Bearer <token>`。提交消息和引导必须带 `Idempotency-Key`，网络重试复用原键。首次创建会话用 `POST /api/sessions` 和空对象 `{}`。
+下表使用单人工作区的 `/api/sessions/{sid}` 路径。本机默认直接访问。项目模式使用 `/api/v2/projects/{pid}/sessions/{sid}`，以个人 Cookie 登录，写请求另需同源 Origin 和 `X-IA-CSRF`。详见[项目接口](projects.md#跟踪一次补充消息)。
+
+单人工作区中，显式配置 `IA_ACCESS_TOKEN` 后，由 API 客户端或完成身份验证的代理提供 `Authorization: Bearer <token>`。提交消息和引导必须带 `Idempotency-Key`，网络重试复用原键。首次创建会话用 `POST /api/sessions` 和空对象 `{}`。
 
 | 方法和路径 | 参数 |
 |---|---|

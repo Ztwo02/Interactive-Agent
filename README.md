@@ -1,201 +1,175 @@
-# <img src="frontend/mark.svg" width="42" alt=""> Interactive Agent
+# <img src="frontend/mark.svg" width="44" alt=""> Interactive Agent
 
-**可自托管的中文 AI 对话工作台。** 在一个窗口里分析数据、整理笔记、规划任务或编写代码。生成过程中可以补充要求，也可以安排下一项任务。点开一条回答，就能查看执行它的 Worker、模型上报的用量和事件记录。
+**在同一段对话里查项目手册、核对 Kubernetes 现场、发起变更并追踪执行结果。**
 
-[English](docs/en.md) · [快速开始](#快速开始) · [接入真实模型](#接入真实模型) · [部署方式](#部署方式) · [HTTP API](docs/architecture.md#http-调用) · [参与贡献](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+Interactive Agent 是面向研发和运维团队的自托管 Agent 工作台。项目模式使用私有模型和 Pi，按成员权限检索资料。模型可以读取已授权的现场、准备变更预览。实际变更由独立执行器在审批通过后提交给指定的测试集群。
 
-![中文聊天工作台。书店周报对照两周转化率，并在同一会话中生成晨会简报。](docs/workspace.png)
+[English](docs/en.md) · [快速开始](#快速开始) · [部署指南](#部署方式) · [架构与接口](docs/architecture.md) · [验收记录](docs/acceptance.md) · [贡献指南](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+
+> [!IMPORTANT]
+> 项目模式适合单个组织在隔离测试环境中试点。默认没有 Kubernetes 写权限。正式接入前，请复核[安全边界](SECURITY.md)、[变更策略](docs/changes.md)、[容量](docs/capacity.md)与[恢复流程](docs/recovery.md)。
+
+![订单项目中的手册来源、Pod 就绪情况和变更审批记录](docs/projects.png)
+
+*图中使用测试数据。审批人拒绝了申请，服务仍保持两个就绪副本。*
+
+## 从一次扩容看项目能力
+
+值班同事想把订单服务扩到 3 个副本。团队需要知道手册是否允许、当前有多少实例在接收流量，以及谁为变更负责。
+
+| 步骤 | 在工作台里做什么 | 可以核对的证据 |
+| --- | --- | --- |
+| 查资料 | 上传 Markdown、文本型 PDF、DOCX，或同步受信的公开 Git 仓库 | 文件版本、章节、页码或行号，引用按阅读权限过滤 |
+| 查现场 | 在对话中指定服务，请 Agent 读取 Kubernetes | 采样时间、Pod、就绪副本、服务端点和自动扩缩容状态 |
+| 提交申请 | 查看变更前后差异，选择是否在验收后复查，保存草稿并提交 | 目标资源、申请版本、发起人、关联的 Run ID |
+| 审批与执行 | 审批人独立核对并填写理由，最后一级通过后由执行器领取 | 审批记录、执行尝试、集群回执、就绪与健康探测结果 |
+| 回到对话 | 复查完成后查看运行记录 | 工具调用、模型用量、Worker、事件顺序和复查结果 |
+
+[资料与引用](docs/knowledge.md) · [项目与角色](docs/projects.md) · [审批和执行演练](docs/changes.md) · [运行数据](docs/inspector.md)
 
 ## 快速开始
 
-首次体验只需 **Git 和 Python 3.12 或 3.13**。安装依赖后，离线演练使用本地规则、SQLite 和内置 Worker。前端随 FastAPI 一起启动，无需 Node.js、Docker 或模型密钥。
+| 目标 | 选择 | 需要准备 |
+| --- | --- | --- |
+| 使用个人账号、项目资料与审批 | [私有项目](#私有项目) | Python、Node.js、Pi、内网模型 |
+| 先看聊天、引导和队列 | [单人离线演练](#单人离线演练) | Python，无需模型或 API Key |
+| 用真实中间件观察事件 | [项目模式与 Docker](deploy/trial/README.md) | 私有项目的依赖、Docker Compose |
+| 部署分离的 Worker 和执行器 | [Kubernetes](deploy/platform/README.md) | 内网推理、数据服务、共享卷、入口和证书 |
 
-在 macOS 或 Linux 终端执行以下命令。使用 Python 3.12 时，将 `python3.13` 换成 `python3.12`。
+以下命令适用于 macOS 或 Linux。使用 Python 3.12 或 3.13，按已安装版本调整第一条 Python 命令。FastAPI 直接提供网页与 API，前端无需构建。
 
 ```bash
 git clone https://github.com/Ztwo02/Interactive-Agent.git
 cd Interactive-Agent
 python3.13 -m venv .venv
 source .venv/bin/activate
-python --version
 python -m pip install -r requirements.txt
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-打开 [本机聊天页](http://127.0.0.1:8000/)。输入框下方显示 **离线演练** 即可开始。会话保存在 `data/chat.db`。按 `Ctrl+C` 停止服务。下次进入仓库目录，重新激活虚拟环境并运行最后一条命令即可。
+在新目录中选择一种启动方式。单人工作区和项目工作区请使用不同的数据库和资料目录。已有数据先按[迁移指南](docs/projects.md#迁移和分离部署)备份并检查。
 
-> [!IMPORTANT]
-> 本机版是单人工作区，打开即可使用。同一台电脑上能访问端口的用户和程序也能读取会话、提交任务。请保持绑定 `127.0.0.1`。远程访问前请先配置[身份验证和 TLS](SECURITY.md)。
+## 私有项目
 
-<details>
-<summary>在 PyCharm 中运行，或改用其他端口</summary>
+### 1. 准备推理服务与 Pi
 
-选择项目的 `.venv` 解释器，添加 Python 运行配置。将运行目标选为 **模块名称**，填入 `uvicorn`，参数填 `backend.main:app --host 127.0.0.1 --port 8000`，工作目录选仓库根目录。环境变量可以在运行配置或本地 `.env` 中设置。
+准备支持流式输出和工具调用的 OpenAI 兼容内网服务。[本机推理指南](docs/private-runtime.md#准备本机推理)介绍如何用 Ollama 导入 Qwen3 8B。默认示例使用 `http://127.0.0.1:11434/v1` 下的 `ia-qwen3:8b`。仓库不包含模型权重。
 
-若 8000 已被占用，将参数改成 `--port 8001`，再打开 [127.0.0.1:8001](http://127.0.0.1:8001/)。
-
-</details>
-
-### 用一次对话验证安装
-
-1. 点击 **分析数据**，确认输入框里的书店示例后发送。表格中，加购到下单的转化率应从 **40.0%** 降到 **33.3%**。
-2. 点击表格下的 **写成晨会简报** 并发送，检查简报是否沿用刚才的数字。新建对话再试一次，把本周下单人数从 `72` 改成 `108`，本周转化率会变成 **50.0%**。
-3. 打开 **运行记录 → 查看运行数据**，在 SQLite 视图按 Run ID 对照两次输入。返回对话后，可以给会话改名，之后从侧栏搜索继续。
-
-还可以试 **整理笔记**、**制定计划** 和 **编写代码**。离线演练只识别内置示例和有限的修改。想用自己的问题自由对话，请接入模型。
-
-## 接入真实模型
-
-所有在线对话都通过 [Pi RPC](docs/pi.md) 执行。**选择一个服务商即可**。Worker 会把当前输入和近期对话发给所选服务商，实际调用可能产生费用。项目禁用了 Pi 的本地工具、扩展和项目上下文加载。
-
-### 1. 安装 Pi
-
-本机运行时先停止服务，安装 Node.js 和 npm。项目镜像使用 Node.js 24，并已包含 Pi。使用 Docker 的读者可直接查看[容器配置](deploy/README.md#1-在本机启动)。
+在已激活的虚拟环境中使用 Node.js 24 和 npm 安装 Pi。它只安装在当前项目的 `data/pi` 目录。
 
 ```bash
-npm install -g @earendil-works/pi-coding-agent@1.10.0
-pi --version
-test -f .env || cp .env.example .env
+mkdir -p data/pi
+npm install --prefix ./data/pi --omit=dev --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+export IA_PI_BIN="$PWD/data/pi/node_modules/.bin/pi"
+"$IA_PI_BIN" --version
+```
+
+### 2. 选择存储并启动
+
+**使用 MySQL、Redis 和 Kafka** 时，从这里转到[项目联调指南](deploy/trial/README.md)。该流程会生成专用配置。
+
+**使用 SQLite** 时，继续执行以下命令。此配置将 API、Worker 和索引处理放在同一个进程内，默认使用关键词检索。
+
+```bash
+umask 077
+test -f .env || cp .env.project.example .env
 chmod 600 .env
 ```
 
-### 2. 配置一个服务商
-
-用编辑器修改 `.env` 中的同名字段。只填写所选平台的密钥。下方模型 ID 是[项目默认值](backend/providers.py)，请先确认账号和地域是否支持。设置 `IA_MODEL` 可指定账号已开通的其他兼容模型。
-
-**阿里云百炼** · [获取 API Key](https://help.aliyun.com/zh/model-studio/get-api-key) · [模型列表](https://help.aliyun.com/zh/model-studio/models) · [地域与接口地址](https://help.aliyun.com/zh/model-studio/base-url)
-
-```dotenv
-IA_MODE=pi
-IA_PROVIDER=bailian
-IA_MODEL=deepseek-v4.1-flash-1214
-DASHSCOPE_API_KEY=替换为你的百炼密钥
-```
-
-默认连接北京地域。其他地域可用 `IA_PI_BASE_URL` 设置对应的 OpenAI 兼容根地址，省略末尾的 `/chat/completions`。
-
-**DeepSeek 官方直连** · [获取 API Key](https://platform.deepseek.com/api_keys) · [官方接入说明](https://api-docs.deepseek.com/zh-cn/)
-
-```dotenv
-IA_MODE=pi
-IA_PROVIDER=deepseek
-IA_MODEL=deepseek-flash
-DEEPSEEK_API_KEY=替换为你的DeepSeek密钥
-```
-
-默认连接 `https://api.deepseek.com`。从百炼切换时，清空 `IA_PI_BASE_URL`，同时更新模型 ID 和密钥。
-
-**终端或 PyCharm 已设置的环境变量优先于 `.env`**。密钥只放在服务端，请勿提交到 Git 或粘贴进对话。
-
-### 3. 重启并验证
+核对本机 `.env` 中的 [项目配置](.env.project.example)。其他模型需修改 `IA_MODEL` 和 `IA_PRIVATE_MODEL_URL`。远端内网服务要求 HTTPS、`IA_PRIVATE_MODEL_KEY` 和受信 CA。只有本机回环地址允许 HTTP。进程环境变量优先于文件，启动前请确认没有继承旧的数据库或模型配置。
 
 ```bash
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 18143 --no-proxy-headers --timeout-graceful-shutdown 10
 ```
 
-刷新页面，确认输入框下方显示模型名。新建对话并发送「请只回复‘接入成功’」。收到回答后展开 **运行记录**，检查完成状态、执行实例和用量。页面显示模型名仅说明已读取配置，收到实际回答才能确认调用成功。
+打开 [http://127.0.0.1:18143](http://127.0.0.1:18143/)。首次访问创建部署管理员，密码至少 12 个字符。只在可信机器上开放首次设置。再次启动时激活虚拟环境并重新导出 `IA_PI_BIN`，再运行上面的启动命令。
 
-## 对话与运行记录
+### 3. 验证第一次问答
 
-每个会话都有独立的历史和等待列表。按 `Enter` 发送，`Shift+Enter` 换行。回答生成时，输入新内容并打开右下角的 **···** 菜单，选择发送方式。
+1. 进入「订单项目」，打开「项目资料」，上传仓库内的 [order-service.md](examples/order-service.md)。等到「已发布」后，点击「阅读」。
+2. 新建对话，发送 **只查值班手册的「副本调整」，测试订单服务允许几个副本？**
+3. 展开回答下的来源。手册第 7 行写明范围是 **2 至 5**，活动前建议准备 **3 个**。打开「运行记录」，检查 `knowledge_search`、Run ID 和模型用量。模型回答可能不同，请以引用原文为准。
+4. 需要了解实际副本数时，先[登记测试集群的只读目标](docs/private-runtime.md#可重复的只读试验)，再问「请检查 order-test 当前有几个就绪副本」。接着按[变更演练](docs/changes.md)配置审批人、准入规则与独立执行器。
 
-| 你的意图 | 操作 | 接入 Pi 后的行为 |
+只有当前账号没有可读的已索引片段时，启用了示例的项目才会查询内置手册。上传资料后请优先使用该文件里的关键词。私有模型不可用时，项目模式会报告错误，不会切换到云服务。
+
+## 单人离线演练
+
+在完成[快速开始](#快速开始)的独立目录中，不复制环境文件，清除已有 `IA_*` 设置，然后运行以下命令。
+
+```bash
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-graceful-shutdown 10
+```
+
+打开 [单人工作区](http://127.0.0.1:8000/)，点击「分析数据」发送示例，再选择「写成晨会简报」。离线结果由内置规则生成，数据保存在 `data/chat.db`。该入口没有登录保护，保持绑定回环地址。按 `Ctrl+C` 停止服务。
+
+### 接入真实模型
+
+单人工作区可用 Pi 接入阿里云百炼或 DeepSeek。复制 [.env.example](.env.example) 并按[安装与接入步骤](docs/single-user.md#接入真实模型)配置其中一家。云服务会接收你的输入和近期对话，调用可能产生费用。模型凭据只应存在于服务端。
+
+| 服务 | `IA_PROVIDER` | Worker 读取的环境变量 |
 | --- | --- | --- |
-| 补充当前任务的要求 | `now`，也可按 `Ctrl/⌘ + Enter` | 原 Worker 向当前 Pi 进程发送 `steer`，由 Pi 在下一个可处理的步骤优先接收 |
-| 等本轮工作完成再追问 | `next` | 原进程通过 `follow_up` 接收，在当前工作和优先补充处理完后继续 |
-| 安排另一项独立任务 | 排队发送，或在生成时按 `Enter` | 先保存到数据库，轮到它时由空闲 Worker 启动新的 Pi 进程 |
+| 阿里云百炼 | `bailian` | `DASHSCOPE_API_KEY` |
+| DeepSeek 直连 | `deepseek` | `DEEPSEEK_API_KEY` |
 
-等待中的消息可以编辑、换序、撤回或改为补充。离线演练会用 `now` 中断示例输出，真实 Pi 则可能先完成当前模型请求。[Pi 的处理时机和事件说明](docs/pi.md#如何核对运行记录)解释了这一区别。
+## 对话、引导和排队
 
-展开 **运行记录**，选中一条回答即可查看 Run ID、执行实例和输入输出 Token。补充有自己的 Run ID，并通过 `host_run_id` 关联原任务。**提交排队本身不调用模型**。补充和后续任务执行时可能产生新的模型调用，用量分别记录在对应的 Run 上。缺失的用量显示为「未知」，费用以服务商账单为准。
+一条会话内可以连续提交多条输入。每条输入有独立的 `run_id`，补充消息通过 `host_run_id` 指向当前执行任务。
 
-## 部署方式
+| 运行中继续输入 | 处理方式 |
+| --- | --- |
+| `now` · `Ctrl/⌘ + Enter` | 定向发送给持有该会话租约的 Worker，通过当前 Pi 进程的 `steer` 在可处理的步骤优先接收 |
+| `next` | 通过同一进程的 `follow_up` 在当前工作和优先补充之后处理 |
+| 排队 · `Enter` | 先写入 SQL。等待中可编辑、重排、撤回或改为引导。轮到它时启动独立任务 |
 
-| 适用场景 | 运行组件 | 入门指南 |
-| --- | --- | --- |
-| 个人使用或开发 | FastAPI、内置 Worker、SQLite | [本机快速开始](#快速开始) |
-| 观察并发、队列和数据变化 | Docker Compose、MySQL、Redis、两个 Worker，可选 Kafka | [创建独立配置并启动](deploy/README.md#1-在本机启动) · [启用 Kafka](deploy/README.md#3-可选-kafka) |
-| 在测试集群运行多副本 | Kubernetes 的 API 与 Worker 部署，需要可达的 MySQL 和 Redis | [部署、查看 Pod 和扩缩容](deploy/README.md#4-kubernetes-多副本) |
+当前宿主结束后，同一 SQL 事务只提升一条队首任务。发送结果不确定时，队列暂停等待核查。排队等待不发起模型调用。项目模式按每次实际推理尝试记录用量，未知结果保留待核查额度。详见[执行与计量](docs/private-runtime.md)和[消息协议](docs/architecture.md)。
 
-### 一条消息经过哪些组件
+## 系统架构
 
 ```mermaid
 flowchart LR
-    UI["浏览器"] -->|HTTP| API["FastAPI"]
-    API -->|SSE| UI
-    API <-->|会话与事件| DB[("SQLite / MySQL")]
-    W["Worker"] <-->|领取任务、写入结果| DB
-    API -.->|唤醒| R["Redis"]
-    R -.-> W
-    W -->|在线| P["Pi RPC"]
-    P --> LLM["百炼 / DeepSeek"]
-    W -->|离线| D["内置示例"]
-    API -.->|导出事件| K["Kafka"]
+    UI["Web 工作台"] <-->|HTTP / SSE| API["FastAPI"]
+    API <-->|会话、审批| DB[("SQL")]
+    API -.->|唤醒| Redis[("Redis")]
+    Redis -.-> W["Worker"]
+    W <-->|租约、事件、用量| DB
+    W --> Pi["Pi RPC"] --> LLM["私有模型"]
+    W --> Read["授权资料与集群只读工具"]
+    Index["索引进程"] --> DB
+    DB --> Relay["事件导出"] --> Kafka[("Kafka")]
+    DB -->|获批任务| X["独立执行器"]
+    X -->|伸缩、滚动重启| K8s["授权测试工作负载"]
 ```
 
-SQL 保存会话、任务顺序和事件。Redis 用于唤醒执行实例，Kafka 用于可选的事件导出，基础对话不依赖这两个组件。启用 Kafka 后，事件可能包含回答原文，消费者应按 `event_id` 去重。接入 Pod 清单后，可以从聊天页追溯到具体 Pod 和节点。
+SQL 保存会话、审批、任务顺序与事件。Redis 提供唤醒提示，Kafka 用于可选异步导出。项目模式只导出允许的元数据，按 Session ID 分区，消费者按 `event_id` 去重。单人版的事件可能包含正文。详见[数据流与表结构](docs/architecture.md#存储与传输)。
 
-当前任务结束时，服务在同一个数据库事务中释放执行权，并将队首的一条任务改为待领取状态。租约失效或投递结果不明时，队列会暂停。核实旧进程已经停止后再恢复，避免重复调用。数据库的交接保护无法保证外部模型只计费一次。
+## 部署方式
 
-[执行流程与数据表](docs/architecture.md) · [运行数据与 Pod 清单](docs/inspector.md) · [配置示例](.env.example)
+- [项目联调](deploy/trial/README.md)在宿主机运行应用，Docker 提供 MySQL、Redis、Kafka。适合检查运行记录和消息流。
+- [项目 Kubernetes 部署](deploy/platform/README.md)分离 API、Worker、索引和事件进程，支持隔离网络及受控的公开仓库同步。独立执行器按需启用。[运行数据采样](docs/inspector.md#项目模式的只读采样)无需给 API 挂载管理员 kubeconfig。
+- [单人部署](deploy/README.md)使用根目录 `compose.yaml` 或单人 Kubernetes 清单。默认不启用项目账号、资料与审批。
 
 ## HTTP API
 
-在本机离线服务运行时，另开一个已激活虚拟环境的终端，使用 `curl` 创建会话并发出一条消息。在真实模型模式下，这个示例会调用服务商。
+项目接口使用 `/api/v2/projects/{pid}` 前缀、个人会话 Cookie 和同源写请求。写入需携带 `X-IA-CSRF`，提交消息和引导还需 `Idempotency-Key`。重试同一输入时复用原键。SSE 按会话游标续读。
 
-```bash
-base=http://127.0.0.1:8000/api
-sid=$(curl -fsS "$base/sessions" -H 'Content-Type: application/json' \
-  -d '{"title":"API 演练"}' | python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
-
-curl -fsS "$base/sessions/$sid/messages" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: weekly-report-01' \
-  -d '{"text":"帮我写一份周报提纲"}'
-```
-
-接口返回 `202` 和 `run_id`，表示任务已受理。稍后查询会话快照，或按游标读取事件。
-
-```bash
-curl -fsS "$base/sessions/$sid" | python -m json.tool --no-ensure-ascii
-curl -fsS "$base/sessions/$sid/events?after=0" | python -m json.tool --no-ensure-ascii
-```
-
-同一会话内，重试同一请求时复用 `Idempotency-Key`，每条新消息换一个键。引导、队列管理、停止、恢复和 SSE 续传见 [HTTP 接口表](docs/architecture.md#http-调用)。
-
-## 常见问题
-
-| 现象 | 处理方法 |
-| --- | --- |
-| 浏览器无法连接 | 确认启动终端仍在运行，检查 [健康接口](http://127.0.0.1:8000/api/health) 是否返回 `{"status":"ok"}`。改过端口时同步修改地址。 |
-| 从旧版本升级后提示拒绝访问 | 本机页面已取消口令输入。在可信单机上按[迁移步骤](deploy/README.md#1-在本机启动)检查旧的 `IA_ACCESS_TOKEN`。远程部署请保留代理认证。 |
-| 仍显示离线演练 | 检查 `IA_MODE=pi`、运行目录和环境变量覆盖，重启服务。旧配置 `IA_MODE=bailian` 需改为 `IA_MODE=pi` 与 `IA_PROVIDER=bailian`。 |
-| 模型名正确但没有回答 | 在 Worker 所在环境执行 `pi --version` 和 `node --version`，检查密钥、地域、模型权限和余额。参见 [Pi 排查指南](docs/pi.md#常见问题)。 |
-| 运行数据中看不到 Redis、Kafka 或 Pod | SQLite 快速启动不包含它们。按[部署指南](deploy/README.md)启用对应组件，Pod 清单需要额外配置只读采样。 |
+[项目 API 与会话归属](docs/projects.md#跟踪一次补充消息) · [消息、队列和事件接口](docs/architecture.md#http-调用) · [单人版 curl 示例](docs/single-user.md#http-api) · [运行数据与权限](docs/inspector.md)
 
 ## 开发与测试
 
-[frontend/](frontend/) 是原生 HTML、CSS 和 JavaScript 前端，无需打包。[backend/](backend/) 提供 FastAPI、任务调度、Pi 适配器和离线示例。[tests/](tests/) 覆盖接口、并发、故障恢复及模型协议。[deploy/](deploy/) 包含容器与集群配置。
-
-在仓库根目录激活虚拟环境后执行以下命令。
+[frontend/](frontend/) 存放原生 HTML、CSS、JavaScript 界面。[backend/](backend/) 包含 FastAPI、Pi 适配、资料检索和变更执行。[deploy/](deploy/) 提供部署模板。[tests/](tests/) 和 [evaluation/](evaluation/) 分别提供自动化测试与独立演练。
 
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pytest -q
+node --test tests/composer.test.mjs
 ```
 
-默认测试使用临时 SQLite 和模拟传输。安装 Pi 后，可以增加真实 CLI 对接本机模拟服务的测试。两组测试均无需付费密钥。
+默认测试不需要付费模型或真实集群。安装 Pi 后可用 `IA_PI_TESTS=1 python -m pytest -q` 验证真实 CLI 与本机模拟端点的交互。真实数据库及测试集群写入需要单独开启。参见[贡献指南](CONTRIBUTING.md)和[分阶段验收](docs/acceptance.md)。
 
-```bash
-IA_PI_TESTS=1 python -m pytest -q
-```
+## 参与贡献
 
-## 帮助与贡献
-
-[Ztwo02](https://github.com/Ztwo02) 和[贡献者](https://github.com/Ztwo02/Interactive-Agent/graphs/contributors)共同维护本项目。遇到问题请先查阅 [Issues](https://github.com/Ztwo02/Interactive-Agent/issues)，再用脱敏示例说明复现步骤、运行环境和预期结果。安全问题请按[安全说明](SECURITY.md#reporting-a-vulnerability)私下报告。
-
-欢迎提交 Pull Request。开发环境、一次性 MySQL 测试库和提交检查见[贡献指南](CONTRIBUTING.md)。
+欢迎通过 [Issues](https://github.com/Ztwo02/Interactive-Agent/issues) 提交可复现的问题，或按[贡献指南](CONTRIBUTING.md)发起 Pull Request。安全问题请按[私下报告流程](SECURITY.md#reporting-a-vulnerability)处理。请勿上传真实会话、模型密钥、数据库、录屏或部署凭据。
 
 ## 许可证
 
-原创代码采用 [Apache License 2.0](LICENSE)，署名信息见 [NOTICE](NOTICE)。Pi、其他依赖和模型服务各自适用其许可证或服务条款。
+项目原创代码采用 [Apache License 2.0](LICENSE)，署名见 [NOTICE](NOTICE)。Pi、模型权重及其他依赖遵循各自的许可证和服务条款。

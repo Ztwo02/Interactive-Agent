@@ -79,6 +79,7 @@ async def test_redis_keeps_successful_receipt_when_list_drained():
     await box.signal("worker/1", "ours")
     await box.signal("worker/2", "other")
     info = await redis_info(box, [{"run_id": "ours", "worker_id": "worker/1"}])
+    assert [k["pending"] for k in info["keys"]] == [True, False]
     assert info["keys"][1]["ttl"] == -2
     assert info["commands"][0]["calls"] == 2
     assert info["receipts"][0]["run_id"] == "ours" and "other" not in str(info)

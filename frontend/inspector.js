@@ -202,7 +202,25 @@ function sql(data) {
   ])
 }
 
+function sourceNote(v) {
+  const stale = Math.abs(Date.parse(v.captured_at)-Date.now())>60000
+  return '独立只读采样于 '+date(v.captured_at)+(stale ? '，已超过 1 分钟，请在部署端重新采样。':'。')
+}
+
 function redis(data) {
+  if (data.external_sample && !data.redis) return heading('此会话暂无 Redis 采样。','请在部署端采集当前会话的唤醒键，再刷新本页。')
+  if (data.redis?.captured_at) {
+    const {keys} = data.redis
+    heading('唤醒列表 · '+keys.length+' 个相关键', sourceNote(data.redis)+'公共列表只发送唤醒信号，长度为零时仍可能有任务执行。')
+    el('dataset').append(grid({
+      title:'Redis 唤醒键', headers:['键名','采样时长度','剩余有效期','键状态'],rows:keys,
+      cells:r=>[r.key,r.length,r.ttl===-2?'—':r.ttl===-1?'永久':r.ttl+' 秒',
+        r.ttl===-2?'不存在':status('存在',true)],
+      inspect:r=>details('键详情',{'唤醒对象':r.pending?'工作区的空闲 Worker':'项目的指定 Worker',
+        'TTL 返回值':r.ttl,'数据来源':'Redis · LLEN / TTL','采样时间':date(data.redis.captured_at)})
+    }))
+    return
+  }
   if (!data.redis) return heading('未连接 Redis。','配置 IA_REDIS_URL 后即可查看唤醒列表和写入回执。')
   const {keys,commands,receipts} = data.redis
   heading('本次对话保留 '+receipts.length+' 条写入回执 · '+keys.length+' 个相关键',
@@ -219,7 +237,7 @@ function redis(data) {
       title:'Redis 相关键',headers:['Key','当前长度','剩余有效期','键状态'],rows:keys,
       cells:r=>[r.key,r.length,r.ttl===-2?'—':r.ttl===-1?'永久':r.ttl+' 秒',
         r.ttl===-2?'不存在':status('存在',true)],
-      inspect:r=>details('键详情',{'唤醒对象':r.key==='ia:inbox:pending'?'任一空闲 Worker':'指定 Worker',
+      inspect:r=>details('键详情',{'唤醒对象':r.pending?'任一空闲 Worker':'指定 Worker',
         'TTL 返回值':r.ttl,'本次对话的写入回执':receipts.filter(a=>a.key===r.key).length})
     })],
     ['实例统计',()=>grid({
@@ -230,19 +248,20 @@ function redis(data) {
 }
 
 function kafka(data) {
+  if (data.external_sample && !data.kafka) return heading('此会话暂无 Kafka 采样。','请在部署端采集当前会话的消息元数据，再刷新本页。')
   if (!data.kafka) return heading('未连接 Kafka。','配置 IA_KAFKA_BOOTSTRAP 后即可查询主题和分区。')
   const {topic,partitions,messages} = data.kafka
   const total = new Set(messages.map(m=>m.seq)).size
   const partial = partitions.some(p=>!p.complete)
   heading('主题 '+topic+' · '+partitions.length+' 个分区 · 窗口内 '+total+' 条唯一事件 · 待导出 '+data.export_pending+' 条',
-    (partial?'部分分区未读完。':'')+'按会话序号排序。仅查询各分区末尾的有限窗口，不提交消费位点。')
+    (data.kafka.captured_at?sourceNote(data.kafka):'')+(partial?'部分分区未读完。':'')+'按会话序号排序。仅查询各分区末尾的有限窗口，不提交消费位点。')
   tabs([
     ['会话事件',()=>grid({
       title:'Kafka 事件',headers:['序号','事件类型','Run ID','分区','Offset','写入时间'],
       rows:messages,filter:r=>r.kind!=='delta',empty:'最近的读取窗口内暂无本会话的事件，可稍后刷新。',
       cells:r=>['#'+r.seq,r.kind,brief(r.run_id),r.partition,r.offset,clock(r.timestamp_ms)],
       inspect:r=>details('消息详情',{'Event ID':data.session.id+':'+r.seq,'Run ID':r.run_id,
-        '消息键校验':r.key_matches?(r.run_id?'匹配 Run ID':'匹配 Session ID'):'不匹配',
+        '消息键校验':r.key_matches?(r.key_scope==='session'?'匹配 Session ID':'匹配 Run ID'):'不匹配',
         '宿主 Run ID':r.host_run_id===r.run_id?null:r.host_run_id})
     })],
     ['分区与位点',()=>grid({
@@ -301,7 +320,7 @@ export function openInspector(sid,title,config) {
   el('inspector').hidden=false
   el('shell').inert=true
   document.querySelector('[data-source=sql] span').textContent=dbName()
-  load('pods')
+  load(document.querySelector('[data-source=pods]').hidden?'sql':'pods')
 }
 export function closeInspector() {
   if (!scope) return

@@ -1,16 +1,20 @@
+import {openSource} from './knowledge.js'
+import {draftKeyAction, pendingPosts, sourcesFor} from './composer.js'
+import {openChange, changeStatus, propose, preview} from './changes.js'
 import {openInspector, closeInspector} from './inspector.js'
-import {request, stream} from './api.js'
+import {request, stream, workspace, scopedKey} from './api.js'
+import {enter, returnChat, activePage, role, timestamp} from './project.js'
 import {node, el, icon, button, notice, ask, info, format} from './ui.js'
 
 const mobile = matchMedia('(max-width:820px)')
 const traceOverlay = matchMedia('(max-width:1100px)')
 const drafts = new Map()
-const retries = new Map()
+const retries = pendingPosts()
 const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
 const keyboard = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
 const statusText = {
   queued:'排队中',pending:'待领取',running:'执行中',guiding:'投递中',written:'已写入',
-  echoed:'已回显',done:'已完成',failed:'失败',cancelled:'已取消',unknown:'待核查',rejected:'未写入'
+  echoed:'已回显',done:'已完成',continued:'已接续',failed:'失败',cancelled:'已取消',unknown:'待核查',rejected:'未写入'
 }
 const kindText = {message:'对话',guide:'补充',queue:'后续任务'}
 const caution = ['unknown','failed','rejected']
@@ -24,6 +28,13 @@ let config, sessions = [], chat, sid = '', priority = 'now', submitting = false,
 let feed, generation = 0, listVersion = 0, queueKey, traceCursor = 0, loaded = false
 let connected = false, refreshBusy = false, refreshAgain = false, wake
 const draft = el('draft')
+function saveDraft(id,value) {
+  if (!workspace.platform || !workspace.user) return
+  const key=scopedKey('draft-'+id)
+  if (value) sessionStorage.setItem(key,value)
+  else sessionStorage.removeItem(key)
+}
+function savedDraft(id) { return workspace.platform && sessionStorage.getItem(scopedKey('draft-'+id)) || '' }
 
 function openTrace(open, remember=true) {
   if (open) el('shell').classList.remove('drawer')
@@ -100,7 +111,7 @@ function renderHistory() {
     const b = button('',() => select(x.id))
     b.append(icon('chat'),node('span',getTitle(x.title)))
     b.title = getTitle(x.title)
-    if (x.id===sid) b.setAttribute('aria-current','page')
+    if (x.id===sid && !activePage()) b.setAttribute('aria-current','page')
     if (x.paused) b.append(node('small','暂停','warn'))
     else if (x.active_run_id) b.append(node('i',null,'pulse'))
     return b
@@ -122,6 +133,7 @@ async function list() {
   }
 }
 function select(id, snapshot=null) {
+  returnChat({focus:false})
   if (mobile.matches && el('shell').classList.contains('drawer')) rail(false)
   if (sid===id && id && chat) return
   closeInspector()
@@ -138,9 +150,11 @@ function select(id, snapshot=null) {
   stopRequested = ''
   chat = snapshot
   sid = id
-  if (id) localStorage.setItem('ia_session',id)
-  else localStorage.removeItem('ia_session')
-  draft.value = drafts.get(id) || ''
+  const storage=workspace.platform?sessionStorage:localStorage
+  if (id) storage.setItem(scopedKey('session'),id)
+  else storage.removeItem(scopedKey('session'))
+  draft.value = drafts.get(id) || savedDraft(id)
+  retries.restore(id)
   priority = 'now'
   hideChoices()
   for (const name of ['thread','runs','events','queue']) el(name).replaceChildren()
@@ -184,13 +198,23 @@ async function refresh() {
     loaded = true
     if (firstLoad || JSON.stringify(chat) !== JSON.stringify(next)) {
       const headerChanged = !chat || next.title!==chat.title || next.active_run_id!==chat.active_run_id || next.paused!==chat.paused
+      if (workspace.platform && next.runs.some(r=>r.restricted && !chat?.runs.find(x=>x.id===r.id)?.restricted)) {
+        logVersion++
+        eventRequest=null
+        traceCursor=0
+        el('events').replaceChildren()
+        el('runs').replaceChildren()
+        closeInspector()
+        document.querySelector('dialog[open]')?.close()
+      }
       chat = next
       paint(firstLoad)
       if (headerChanged) list().catch(showError)
     }
   } catch (e) {
     if (epoch!==generation) return
-    if (e.status===404) select('')
+    if (workspace.platform && [401,403,404].includes(e.status)) document.dispatchEvent(new Event('ia-logout'))
+    else if (e.status===404) select('')
     if (!loaded || e.status===401) showError(e)
     else el('live').textContent = '连接中断'
   } finally {
@@ -223,6 +247,83 @@ function inspect(id) {
   openTrace(true)
   const record = el('run-'+id)
   if (record) { record.open=true; record.scrollIntoView({block:'nearest'}) }
+}
+function renderEvidence(article, run) {
+  const tools=run.tools||[]
+  const changes=run.changes||[]
+  const key=JSON.stringify([tools,changes])
+  const old=article.querySelector('.proof')
+  if (old?.dataset.key===key) return
+  const expanded=new Set(Array.from(old?.querySelectorAll('details[open]')||[],d=>d.dataset.step))
+  old?.remove()
+  if(!tools.length&&!changes.length) return
+  const content=node('div',null,'proof')
+  content.dataset.key=key
+  const proposed=new Set(tools.filter(t=>t.evidence?.preview_id).map(t=>t.evidence.observation?.target))
+  const prepared=new Set()
+  const {references,modes}=sourcesFor(tools)
+  // Pi may inspect the cluster before it opens the manual. Keep citations first.
+  references.forEach(({id,short,title},index)=>{
+    const label='来源 '+(index+1)+(short?' · '+short:'')
+    const source=button('',()=>openSource(id))
+    source.append(icon('file'),node('span',label,'sourceLabel'))
+    source.title=title?'打开原文 · '+title:'打开'+label+' 的原文'
+    source.setAttribute('aria-label','来源 '+(index+1)+(title?' · '+title:''))
+    content.append(source)
+  })
+  if (modes.length) content.append(node('span',modes.join('、'),'subtle retrievalMode'))
+  const verbs={knowledge_search:'查项目资料',knowledge_open:'读取原文',ops_inspect:'核对现场',ops_check_scale:'检查副本范围',change_preview:'准备变更预览',maintenance_window:'查询维护窗口'}
+  for (const t of tools) {
+    const label=verbs[t.name]||t.name
+    if (t.status==='running') content.append(node('p','正在'+label+'…','subtle'))
+    if (t.error) content.append(node('p',label+' · '+t.error,'warn'))
+    const windowInfo=t.evidence?.window
+    if(windowInfo) {
+      const state={open:'开放',closed:'关闭',unknown:'未知'}[windowInfo.state]
+      const detail=node('details')
+      detail.dataset.step=t.step_id
+      detail.open=expanded.has(t.step_id)
+      detail.append(node('summary',windowInfo.target+' · 维护窗口'+state),
+        node('p','内网维护日历 · 采样于 '+timestamp(windowInfo.sampled_at),'subtle'),
+        node('p','仅供排期参考，执行变更仍需审批。'))
+      content.append(detail)
+    }
+    const obs=t.evidence?.observation
+    if(obs) {
+      const detail=node('details')
+      detail.dataset.step=t.step_id
+      detail.open=expanded.has(t.step_id)
+      detail.append(node('summary',obs.target+' · '+obs.ready+'/'+obs.replicas+' 就绪 · 查看现场'),
+        node('p',obs.resource+' · 采样于 '+timestamp(obs.sampled_at),'subtle'))
+      for (const p of obs.pods) {
+        detail.append(node('p',p.name,'mono'),node('p',(p.ready?'就绪':'未就绪')+' · 重启 '+p.restarts+' 次 · '+
+          (p.recent_exits.map(x=>x.reason+' ('+x.exitCode+')').join('、')||'无上次退出记录')))
+      }
+      detail.append(node('p','自动扩缩容'+(obs.autoscaling?'已接管':'未接管')+' · 服务就绪端点 '+obs.serving))
+      if(obs.events?.length) {
+        detail.append(node('h4','历史事件'))
+        obs.events.forEach(e=>detail.append(node('p',timestamp(e.time)+' · '+e.reason,'subtle')))
+      }
+      content.append(detail)
+      if(workspace.project.writable?.includes(obs.target)&&!workspace.readOnly&&!t.evidence.preview_id&&
+          !proposed.has(obs.target)&&!prepared.has(obs.target)&&!changes.some(x=>x.target===obs.target)) {
+        const b=button('准备变更',()=>propose(run.id,obs.target))
+        b.title='只预览 '+obs.target+' 的操作和审批人'
+        content.append(b)
+        prepared.add(obs.target)
+      }
+    }
+    const pid=t.evidence?.preview_id
+    if(pid&&!changes.some(x=>x.preview===pid)) {
+      content.append(button('核对变更预览',()=>preview(pid)))
+    }
+  }
+  for(const item of changes) {
+    const link=button(item.label+'申请 · '+item.target+' · '+changeStatus(item.status),()=>openChange(item.id))
+    link.prepend(icon('approval'))
+    content.append(link)
+  }
+  article.querySelector('.answerMeta').before(content)
 }
 function renderThread() {
   const orderTime = r => r.status==='pending' ? Infinity : Date.parse(r.started_at || r.created_at)
@@ -275,11 +376,16 @@ function renderThread() {
     if (el('thread').children[index]!==article) {
       el('thread').insertBefore(article,el('thread').children[index] || null)
     }
-    const key = JSON.stringify([r.answer,r.status,r.error])
+    const key = JSON.stringify([r.text,r.answer,r.status,r.error,r.continued_by,r.tools,r.restricted,r.changes])
     if (article.rendered === key) continue
     article.rendered = key
+    article.querySelector('.prompt').textContent = r.text
+    if (r.restricted && el('modal').open && el('modalBody').querySelector('[data-reference]')) el('modal').close()
     const output = article.querySelector('.answer')
     if (r.answer) output.replaceChildren(format(r.answer))
+    else if (r.continued_by) output.replaceChildren(button('已由下一条补充继续回答',()=>{
+      el('msg-'+r.continued_by)?.scrollIntoView({block:'center'})
+    }))
     else if (!['failed','cancelled','unknown','rejected','done'].includes(r.status)) {
       output.replaceChildren(node('span',r.status==='running'?'正在生成…':getStatus(r),'pendingText'))
     } else output.replaceChildren()
@@ -287,7 +393,8 @@ function renderThread() {
     const label = article.querySelector('.answerMeta span')
     label.textContent = getStatus(r)
     label.classList.toggle('warn',caution.includes(r.status))
-    article.querySelector('.answerMeta button:last-child').hidden = !r.answer
+    article.querySelector('.answerMeta button:last-child').hidden = !r.answer || Boolean(r.restricted)
+    if (workspace.platform) renderEvidence(article,r)
   }
 }
 
@@ -322,7 +429,8 @@ function renderQueue() {
   const ids = chat?.queue || []
   const paused = Boolean(chat?.paused)
   el('waiting').hidden = !ids.length && !paused
-  el('paused').hidden = el('resume').hidden = !paused
+  el('paused').hidden = !paused
+  el('resume').hidden = !paused || workspace.readOnly
   el('toggleQueue').querySelector('span').textContent = '排队中 · '+ids.length
   const data = ids.map(id => chat.runs.find(r => r.id===id))
   const key = JSON.stringify([ids,chat?.version,data.map(r=>r.text),guidable(),priority,submitting,retries.has(sid)])
@@ -338,6 +446,10 @@ function renderQueue() {
     const item = node('li')
     const name = node('span',r.text,'queueText')
     name.title = r.text
+    if (workspace.readOnly) {
+      item.append(node('span',i+1),name)
+      return item
+    }
     const convert = button('转引导',() => {
       const key = uuid()
       const data = {target_run_id:chat.active_run_id,priority,run_id:r.id,version}
@@ -366,9 +478,12 @@ el('toggleQueue').onclick = () => {
 }
 el('resume').onclick = () => {
   const version = chat.version
+  const field=workspace.platform?node('input'):null
+  if (field) { field.placeholder='写下核查依据'; field.maxLength=256; field.setAttribute('aria-label','核查依据') }
   ask({title:'恢复队列前请核查',submit:'确认并继续',
+    field,
     content:node('p','上一轮的执行结果无法确定。请先检查运行记录，并确认原执行器已经停止。继续后只会处理等待中的消息。'),
-    action:() => change('/queue/resume','POST',{version})})
+    action:review => change('/queue/resume','POST',{version,...(review?{review}:{})})})
 }
 el('stop').onclick = async () => {
   const run_id = chat.active_run_id
@@ -384,15 +499,16 @@ el('rename').onclick = () => {
   ask({title:'重命名对话',field,submit:'保存',action:title => change('','PATCH',{title})})
 }
 
-let eventRequest
+let eventRequest, logVersion=0
 async function readEvents() {
   if (!sid || eventRequest===generation || traceCursor>=chat?.cursor) return
   const epoch = generation
+  const version = logVersion
   eventRequest = epoch
   try {
     while (epoch===generation && !el('trace').hidden && traceCursor<chat?.cursor) {
       const page = await request(sessionPath(sid)+'/events?after='+traceCursor)
-      if (epoch!==generation || !page.items.length) return
+      if (epoch!==generation || version!==logVersion || !page.items.length) return
       for (const e of page.items) {
         if (e.id<=traceCursor) continue
         traceCursor=e.id
@@ -409,7 +525,7 @@ async function readEvents() {
   } catch (e) {
     if (generation===epoch) showError(e)
   } finally {
-    if (generation===epoch) eventRequest=null
+    if (generation===epoch && version===logVersion) eventRequest=null
   }
 }
 function renderLogs() {
@@ -428,22 +544,36 @@ function renderLogs() {
       row.append(node('summary'),node('div',null,'runText'),node('dl'))
       el('runs').prepend(row)
     }
-    const hash = JSON.stringify([r.text,r.status,r.kind,r.priority,r.host_run_id,r.after_run_id,r.worker_id,r.input_tokens,r.output_tokens,r.error])
+    const hash = JSON.stringify([r.text,r.status,r.kind,r.priority,r.host_run_id,r.after_run_id,r.worker_id,r.input_tokens,r.output_tokens,r.error,r.attempts,r.continued_by])
     if (row.rendered===hash) continue
     row.rendered = hash
     row.firstChild.replaceChildren(
       node('span',getStatus(r),caution.includes(r.status)?'warn':''),
       (kindText[r.kind] || r.kind)+' '+(r.priority || '')+' · '+short(r.id))
     row.children[1].textContent = r.text || '已撤回'
-    row.lastChild.replaceWith(info({
+    row.querySelector('dl').replaceWith(info({
       'Run ID':r.id,
       '宿主 Run ID':r.host_run_id===r.id?null:r.host_run_id,
       '等待释放':r.after_run_id,
       '执行容器 / 实例':r.worker_id || '尚未分配',
-      '输入 / 输出 Token':config?.mode==='demo'?'离线演练，无模型调用':
-        (r.input_tokens ?? '未知')+' / '+(r.output_tokens ?? '未知'),
+      '接续回答':r.continued_by,
+      '生成输入 / 输出 Token':config?.mode==='demo'?'离线演练，无模型调用':
+        r.status==='queued'?'等待中，未发起请求':(r.input_tokens ?? '未知')+' / '+(r.output_tokens ?? '未知'),
       '异常':r.error || null
     }))
+    row.querySelector('.attempts')?.remove()
+    if (r.attempts?.length) {
+      const list=node('div',null,'attempts')
+      r.attempts.forEach((a,i)=>{
+        const detail=node('details')
+        const kind=({embedding:'向量化',generation:'生成',rerank:'重排'})[a.kind]||'请求'
+        detail.append(node('summary',kind+' '+(i+1)+' · '+(a.metering==='unknown'?'待核查':a.duration_ms==null?'进行中':a.duration_ms+' ms')),
+          info({'模型':a.model,'步骤':a.step_id,'推理请求':a.attempt_id,'输入 / 输出':(a.input_tokens??'未知')+' / '+(a.output_tokens??'未知'),
+                '缓存读取':a.cache_read,'状态':a.outcome}))
+        list.append(detail)
+      })
+      row.append(list)
+    }
   }
   readEvents()
 }
@@ -454,9 +584,9 @@ el('inspect').onclick = () => {
 function paint(initial=false) {
   const follow = initial || nearEnd()
   const title = getTitle(chat?.title || sessions.find(x=>x.id===sid)?.title)
-  if (el('inspector').hidden) document.title = title+' · Interactive Agent'
+  if (el('inspector').hidden && !activePage()) document.title = title+' · Interactive Agent'
   el('title').textContent = title
-  el('rename').hidden = !chat
+  el('rename').hidden = !chat || workspace.readOnly
   el('content').classList.toggle('start', !chat?.runs.length && !chat?.paused)
   renderThread()
   renderLogs()
@@ -473,7 +603,7 @@ function updateTools() {
   const stopping = busy && (chat.stopping || stopRequested===chat.active_run_id)
   const locked = !loaded || !config || submitting || pending
   draft.disabled = !loaded || !config
-  draft.readOnly = submitting || pending
+  draft.readOnly = submitting || pending || workspace.readOnly
   draft.placeholder = chat?.runs.length ? '继续对话…' :
     config?.mode==='demo' ? '选择下方示例，编辑后发送…' : '输入问题，或描述一项任务…'
   el('uncertain').hidden = !pending
@@ -482,7 +612,7 @@ function updateTools() {
   const last = chat?.runs.at(-1)
   el('brief').hidden = config?.mode!=='demo' || locked || waiting || !empty ||
     last?.status!=='done' || !last.text.includes('加购') || !last.answer.startsWith('| 指标 |')
-  el('send').disabled = locked || empty
+  el('send').disabled = locked || empty || workspace.readOnly
   const label = waiting ? '排队发送' : '发送'
   el('send').title = label
   el('send').setAttribute('aria-label',label)
@@ -532,20 +662,18 @@ for (const b of document.querySelectorAll('[data-prompt]')) b.onclick = () => {
   draft.focus()
   draft.dispatchEvent(new Event('input'))
 }
-draft.oninput = () => { sizeDraft(); updateTools() }
+draft.oninput = () => { saveDraft(sid,draft.value); sizeDraft(); updateTools() }
 draft.onkeydown = e => {
-  if (e.key!=='Enter' || e.isComposing || e.keyCode===229 || e.shiftKey) return
-  e.preventDefault()
-  if (e.repeat) return
-  if ((e.metaKey || e.ctrlKey) && chat?.active_run_id) { priority='now'; send(true) }
-  else el('send').click()
+  const action=draftKeyAction(e,chat?.active_run_id)
+  if (action==='guide') { priority='now'; send(true) }
+  if (action==='send') el('send').click()
 }
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID()
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
 }
 async function submit(intent) {
-  if (submitting || sid!==intent.sid) return
+  if (!intent || submitting || sid!==intent.sid || workspace.readOnly) return
   submitting=true
   updateTools()
   try {
@@ -555,13 +683,17 @@ async function submit(intent) {
       if (generation!==epoch) { list().catch(showError); return }
       intent.sid=created.id
       drafts.set(created.id,draft.value)
+      saveDraft('', '')
+      saveDraft(created.id,draft.value)
       select(created.id)
       drafts.delete('')
     }
+    retries.save(intent)
     const result = await request(sessionPath(intent.sid)+intent.path,'POST',intent.data,intent.key)
     retries.delete(intent.sid)
     if (!intent.data.run_id) {
       drafts.delete(intent.sid)
+      saveDraft(intent.sid,'')
       if (sid===intent.sid) draft.value=''
     }
     if (sid===intent.sid) {
@@ -575,7 +707,7 @@ async function submit(intent) {
     }
     list().catch(showError)
   } catch (e) {
-    if (intent.sid && (!e.status || e.status>=500)) retries.set(intent.sid,intent)
+    if (intent.sid && (!e.status || e.status>=500)) retries.uncertain(intent)
     else retries.delete(intent.sid)
     if (sid===intent.sid && e.status===409) await refresh()
     if (el('modal').open) throw e
@@ -589,7 +721,7 @@ async function submit(intent) {
 }
 function send(guide) {
   const text=draft.value.trim()
-  if (submitting || !text || retries.has(sid)) return
+  if (submitting || workspace.readOnly || !text || retries.has(sid)) return
   if (guide && !guidable()) { notice('当前任务暂未准备好，请稍后再试'); return }
   hideChoices()
   const data=guide?{text,priority,target_run_id:chat.active_run_id}:{text}
@@ -616,14 +748,26 @@ async function loadConfig() {
 }
 async function start() {
   try {
+    if (!await enter()) return
     await loadConfig()
     await list()
-    const last=localStorage.getItem('ia_session')
-    select(sessions.some(s=>s.id===last) ? last : '')
+    const last=(workspace.platform?sessionStorage:localStorage).getItem(scopedKey('session'))
+    select(sessions.some(s=>s.id===last) ? last : workspace.readOnly ? sessions[0]?.id || '' : '')
   } catch (e) {
+    if (!el('gate').hidden) {
+      el('gateError').textContent=e.message
+      el('retryEntry').hidden=false
+      return
+    }
     config = null
     el('model').querySelector('span').textContent='重新连接'
     showError(e)
   }
 }
+document.addEventListener('ia-section',()=>{
+  renderHistory()
+  if (mobile.matches) rail(false)
+  openTrace(false,false)
+})
+document.addEventListener('ia-chat',()=>{ renderHistory(); sizeDraft(); if(sid) refresh() })
 start()

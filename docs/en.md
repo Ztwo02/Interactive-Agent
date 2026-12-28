@@ -1,8 +1,48 @@
 # <img src="../frontend/mark.svg" width="42" alt=""> Interactive Agent
 
-**A self-hosted chat workspace with a Chinese interface.** Analyze a dataset, turn notes into action items, plan a talk, or draft code. Add context while a reply is streaming and schedule the next task without losing your draft. Each reply links to its execution history, worker and reported token usage.
+**A self-hosted Agent workspace with a Chinese interface.** Ask questions about project documents and review live Kubernetes evidence in the same conversation. A separate executor handles approved changes to explicitly authorized test workloads. Project mode is a pilot. Check the [validation record](acceptance.md) before planning a rollout.
 
-[简体中文](../README.md) · [Quick start](#quick-start) · [Connect a model](#connect-a-model) · [Deployment](#deployment) · [HTTP API](architecture.md#http-调用) · [Contributing](../CONTRIBUTING.md) · [Apache-2.0](../LICENSE)
+[简体中文](../README.md) · [Private projects](#private-projects) · [Quick start](#quick-start) · [Connect a model](#connect-a-model) · [Deployment](#deployment) · [HTTP API](architecture.md#http-调用) · [Contributing](../CONTRIBUTING.md) · [Apache-2.0](../LICENSE)
+
+![Project mode with test data and a rejected change request](projects.png)
+
+## Private projects
+
+Use this mode for individual accounts, memberships, document access, change requests and local inference. The default installation has no Kubernetes write access. Start with Python 3.12 or 3.13 and Node.js 24. Install a local tool-capable streaming model using the [Ollama example](private-runtime.md), or use your own approved internal endpoint. No cloud provider credentials are required.
+
+```bash
+git clone https://github.com/Ztwo02/Interactive-Agent.git
+cd Interactive-Agent
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+mkdir -p data/pi
+npm install --prefix ./data/pi --omit=dev --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+export IA_PI_BIN="$PWD/data/pi/node_modules/.bin/pi"
+"$IA_PI_BIN" --version
+```
+
+To test with MySQL, Redis and Kafka instead of SQLite, stop after installing Pi and follow the [Compose lab](../deploy/trial/README.md) **before** creating `.env`. For SQLite, continue here.
+
+```bash
+umask 077
+test -f .env || cp .env.project.example .env
+chmod 600 .env
+```
+
+Check the [project settings](../.env.project.example) in `.env` before starting. The example expects `ia-qwen3:8b` at `http://127.0.0.1:11434/v1`. For a private HTTPS endpoint, set `IA_PRIVATE_MODEL_KEY` and the CA path if required. Shell variables override this file. Use fresh data and a dedicated database. Export `IA_PI_BIN` in each new shell or set its absolute path in `.env`.
+
+```bash
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 18143 --no-proxy-headers --timeout-graceful-shutdown 10
+```
+
+1. Visit [the project workspace](http://127.0.0.1:18143/). The first local account becomes the administrator. Choose a personal password of at least 12 characters.
+2. Open the orders project and use **项目资料** to upload [order-service.md](../examples/order-service.md). Wait for **已发布**. Ask `只查值班手册的「副本调整」，测试订单服务允许几个副本？`. Follow the citation to line 7. The sample permits 2 to 5 replicas. A live cluster check is required for the current count.
+3. Open **项目资料** for documents, **变更审批** for requests, and your name for account and membership controls. See the [Chinese walkthrough](../README.md#私有项目), [approval guide](changes.md) and [isolated deployment instructions](../deploy/platform/README.md).
+
+For private deployments, use the [Kubernetes renderer](../deploy/platform/README.md). Only the optional executor receives write credentials. Project events are keyed by session ID and export selected metadata, without chat text. The [operator snapshots](inspector.md#项目模式的只读采样) show run assignments, Redis lists and Kafka offsets without giving the API direct broker access.
+
+The following quick start, cloud settings and deployment table apply to the single-user edition in a separate checkout without project settings.
 
 ![The Chinese workspace showing a bookstore conversion report and a follow-up briefing](workspace.png)
 
@@ -17,7 +57,7 @@ python3.13 -m venv .venv
 source .venv/bin/activate
 python --version
 python -m pip install -r requirements.txt
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 10
 ```
 
 Visit [the local workspace](http://127.0.0.1:8000/). The composer should show **离线演练** (offline demo). If the port is busy, change both the command and URL to port 8001. Press `Ctrl+C` to stop. SQLite keeps your conversations in `data/chat.db`.
@@ -75,7 +115,7 @@ Use `Shift+Enter` for a newline. Each input has its own Run ID. A follow-up poin
 | [Docker Compose](../deploy/README.md#1-在本机启动) | MySQL, Redis and two workers, with [optional Kafka](../deploy/README.md#3-可选-kafka) |
 | [Kubernetes](../deploy/README.md#4-kubernetes-多副本) | API and worker deployments in a test cluster with existing MySQL and Redis |
 
-SQL holds the ordered queue and event log. Redis wakes workers. Optional Kafka export includes response text. Deduplicate events by `event_id`. If a worker's outcome is uncertain, check that it has stopped before resuming the queue. See the [architecture and HTTP API](architecture.md), [curl example](../README.md#http-api), and [run inspector](inspector.md) for details in Chinese.
+SQL holds the ordered queue and event log. Redis wakes workers. Optional Kafka export includes response text. Deduplicate events by `event_id`. If a worker's outcome is uncertain, check that it has stopped before resuming the queue. See the [architecture and HTTP API](architecture.md), [curl example](single-user.md#http-api), and [run inspector](inspector.md) for details in Chinese.
 
 ## Tests and support
 

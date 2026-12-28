@@ -9,19 +9,37 @@
   <link rel="apple-touch-icon" href="/assets/kingfisher.png">
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/inspector.css">
+  <link rel="stylesheet" href="/assets/project.css">
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
-  <div id="shell">
+  <section id="gate" aria-labelledby="gateTitle">
+    <div class="gateBody">
+      <img src="/assets/mark.svg" width="62" height="62" alt="Interactive Agent">
+      <h1 id="gateTitle">正在连接工作区</h1>
+      <p id="gateHint"></p>
+      <form id="loginForm" hidden>
+        <label id="displayLabel" hidden>姓名<input name="name" autocomplete="name" maxlength="80" placeholder="你的显示名称"></label>
+        <label>个人账号<input name="login" autocapitalize="none" autocomplete="username" spellcheck="false" required minlength="2" maxlength="64" placeholder="输入登录名"></label>
+        <label>密码<input type="password" name="password" autocomplete="current-password" required maxlength="128" placeholder="输入个人密码"></label>
+        <button class="primary" type="submit">登录</button>
+      </form>
+      <p id="gateError" class="inlineError" role="alert"></p>
+      <button class="link" id="retryEntry" hidden>重新连接</button>
+    </div>
+  </section>
+  <div id="shell" hidden>
     <aside id="rail" aria-label="对话列表">
       <div class="railHead">
         <img src="/assets/mark.svg" width="36" height="36" alt=""><strong>Interactive Agent</strong>
         <button class="icon" id="collapse" title="收起侧栏" data-icon="panel"></button>
       </div>
       <button id="new"><i data-icon="compose"></i>新建对话</button>
+      <nav id="projectLinks" hidden aria-label="项目工具"></nav>
       <label class="search"><i data-icon="search"></i><input id="find" type="search" placeholder="搜索对话" aria-label="搜索对话"></label>
       <button id="toggleHistory" aria-expanded="true" aria-controls="history">最近对话<i data-icon="chevron"></i></button>
       <nav id="history" aria-label="最近对话"></nav>
+      <button id="account" hidden><i data-icon="person"></i><span></span><i data-icon="right"></i></button>
       <button id="environment">
         <i data-icon="box"></i><span>运行环境</span><i data-icon="right"></i>
       </button>
@@ -29,10 +47,20 @@
     <main>
       <header>
         <button class="icon" id="expand" title="展开侧栏" data-icon="panel"></button>
+        <label id="switcher" hidden>
+          <select id="selectProject" aria-label="切换项目"></select><i data-icon="chevron"></i>
+        </label>
         <h1 id="title">新对话</h1>
         <button class="icon" id="rename" data-icon="pen" hidden title="重命名对话"></button>
         <button id="toggleTrace" aria-controls="trace" aria-expanded="false"><i data-icon="activity"></i>运行记录</button>
       </header>
+      <section id="projectView" hidden aria-labelledby="sectionHeading">
+        <div class="sectionHead">
+          <button id="toChat"><i data-icon="back"></i>返回对话</button>
+          <span id="sectionLabel"></span>
+        </div>
+        <div id="sectionBody"></div>
+      </section>
       <div id="content" class="start">
         <div id="scroll">
           <section class="measure" id="thread" aria-label="对话内容"></section>
@@ -62,6 +90,7 @@
             <button id="dismiss" class="link">放弃重试</button>
           </div>
           <button id="brief" hidden data-prompt="把结论写成 80 字以内的晨会简报，给出今天可以做的排查动作。"><i data-icon="file"></i>写成晨会简报</button>
+          <p id="frozen" class="subtle" role="status" hidden>正在核对恢复数据。可查看历史对话、资料和审批，暂时无法发送或修改。</p>
           <div class="composer">
             <textarea id="draft" maxlength="16000" rows="2" aria-label="消息内容" placeholder="输入问题，或描述一项任务…" disabled></textarea>
             <div class="toolbar">

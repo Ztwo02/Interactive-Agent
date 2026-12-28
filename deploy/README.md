@@ -1,4 +1,6 @@
-# Interactive Agent 部署与联调
+# 单人工作区部署与联调
+
+需要项目账号、知识库和审批时，使用[项目版 Docker 联调](trial/README.md)或[项目版 Kubernetes 部署](platform/README.md)。下面的根目录 Compose 和静态 Kubernetes 清单只启动单人工作区。
 
 以下命令从仓库根目录执行。Compose 适合本机体验。Kubernetes 清单面向已备好 MySQL 和 Redis 的隔离测试集群。两种方式都是同一套前端和 API，配两个可独立领取任务的 Worker。默认只供本机单人使用。
 

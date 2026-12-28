@@ -1,0 +1,121 @@
+# For the disposable trial cluster only. Each policy selects one identity in one namespace.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: ia-trial-order-restart}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["deployments"]
+  matchConditions:
+  - name: trial-executor
+    expression: "request.userInfo.username == 'system:serviceaccount:ia-trial-order:ia-change'"
+  validations:
+  - expression: >-
+      request.namespace == 'ia-trial-order' && request.name == 'order-api' &&
+      oldObject.metadata.labels['interactive-agent.io/environment'] == 'test' &&
+      object.metadata.labels == oldObject.metadata.labels &&
+      object.metadata.annotations == oldObject.metadata.annotations &&
+      has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) &&
+      (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+      has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) &&
+      (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+    message: "IA_TRIAL_METADATA: change is outside the trial target"
+  - expression: >-
+      object.spec.replicas == oldObject.spec.replicas &&
+      object.spec.selector == oldObject.spec.selector &&
+      object.spec.strategy == oldObject.spec.strategy &&
+      object.spec.minReadySeconds == oldObject.spec.minReadySeconds &&
+      object.spec.revisionHistoryLimit == oldObject.spec.revisionHistoryLimit &&
+      object.spec.progressDeadlineSeconds == oldObject.spec.progressDeadlineSeconds &&
+      has(object.spec.paused) == has(oldObject.spec.paused) &&
+      (!has(object.spec.paused) || object.spec.paused == oldObject.spec.paused) &&
+      object.spec.template.spec == oldObject.spec.template.spec &&
+      object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels &&
+      !has(object.spec.template.metadata.ownerReferences) &&
+      !has(object.spec.template.metadata.finalizers) &&
+      !has(object.spec.template.metadata.name) &&
+      !has(object.spec.template.metadata.generateName) &&
+      !has(object.spec.template.metadata.namespace)
+    message: "IA_TRIAL_TEMPLATE: only the preallocated restart mark may change"
+  - expression: >-
+      oldObject.spec.template.metadata.annotations.size() == 1 &&
+      object.spec.template.metadata.annotations.size() == 1 &&
+      object.spec.template.metadata.annotations['interactive-agent.io/restart'] !=
+          oldObject.spec.template.metadata.annotations['interactive-agent.io/restart'] &&
+      object.spec.template.metadata.annotations['interactive-agent.io/restart'].matches(
+          '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+    message: "IA_TRIAL_MARK: require a unique execution identifier"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: ia-trial-order-restart}
+spec:
+  policyName: ia-trial-order-restart
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: ia-trial-order}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: ia-trial-order-scale}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["deployments/scale"]
+  matchConditions:
+  - name: trial-executor
+    expression: "request.userInfo.username == 'system:serviceaccount:ia-trial-order:ia-change'"
+  validations:
+  - expression: >-
+      request.namespace == 'ia-trial-order' && request.name == 'order-api' &&
+      object.spec.replicas >= 2 && object.spec.replicas <= 5
+    message: "IA_TRIAL_SCALE: order-api must stay within 2 to 5 replicas"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: ia-trial-order-scale}
+spec:
+  policyName: ia-trial-order-scale
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: ia-trial-order}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ia-change, namespace: ia-trial-order}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ia-change, namespace: ia-trial-order}
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments", "deployments/scale"]
+  verbs: ["get", "patch"]
+  resourceNames: ["order-api"]
+- apiGroups: [""]
+  resources: ["services/proxy"]
+  verbs: ["get"]
+  resourceNames: ["http:order-api:http"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ia-change, namespace: ia-trial-order}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ia-change
+subjects:
+- kind: ServiceAccount
+  name: ia-change
+  namespace: ia-trial-order

@@ -87,6 +87,7 @@ def test_guidance_outputs_keep_the_right_run(api):
     state = wait_for(api, path, lambda s: not s["active_run_id"])
     assert not state["paused"]
     runs = {r["id"]: r for r in state["runs"]}
+    assert runs[host]["continued_by"] == now
     for rid in (host, now, later):
         row = runs[rid]
         assert row["host_run_id"] == host and row["worker_id"] == "worker-a"
