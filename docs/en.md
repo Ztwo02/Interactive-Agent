@@ -44,7 +44,7 @@ For private deployments, use the [Kubernetes renderer](../deploy/platform/README
 
 The following quick start, cloud settings and deployment table apply to the single-user edition in a separate checkout without project settings.
 
-![The Chinese workspace showing a bookstore conversion report and a follow-up briefing](workspace.png)
+![The Chinese workspace showing a bookstore conversion report and a team briefing](workspace.png)
 
 ## Quick start
 
@@ -69,7 +69,7 @@ Visit [the local workspace](http://127.0.0.1:8000/). The composer should show **
 
 1. Click **分析数据** (analyze data) and send the prefilled example. The bookstore’s cart-to-order conversion falls from 40.0% to 33.3%.
 2. Click **写成晨会简报** (write a team briefing), then send. In a new chat, change the second week’s 72 orders to 108 and check that the rate becomes 50.0%.
-3. Open **运行记录 → 查看运行数据** (run history → inspect data). Match the replies to their Run IDs in SQLite. Return to the chat to continue editing.
+3. Open **运行记录 → 查看运行数据** (run history → inspect data). Match each reply to its Run ID in SQLite. See the [workspace guide](single-user.md#对话与运行记录) for keyboard shortcuts and run details in Chinese.
 
 The demo uses built-in rules and supports a limited set of inputs. The other examples extract meeting actions, plan a timed talk, and generate a sample CSV script with tests. Connect a model for open-ended conversation.
 
@@ -97,16 +97,6 @@ Restart Uvicorn and refresh the page. Check the model name under the composer, s
 
 **Upgrading** · Replace `IA_MODE=bailian` with `IA_MODE=pi` and `IA_PROVIDER=bailian`. For a trusted loopback-only workspace, remove a legacy `IA_ACCESS_TOKEN` from the local configuration and restart the API. For remote use, keep authentication at a trusted proxy as described in [Security](../SECURITY.md).
 
-## Working with a running task
-
-| Action while a reply is in progress | Online behavior |
-| --- | --- |
-| `now` or `Ctrl/⌘ + Enter` | Send `steer` to the current Pi process at the next available processing boundary. The current model request may finish first. |
-| `next` | Send `follow_up` to the same process after the current work and priority instructions. |
-| `Enter` | Queue a separate task. Edit, reorder or withdraw it before a worker starts it. |
-
-Use `Shift+Enter` for a newline. Each input has its own Run ID. A follow-up points back to the original task through `host_run_id`. Enqueuing alone makes no model call. Check token counts on each run and consult the provider for actual charges.
-
 ## Deployment
 
 | Setup | Components |
@@ -115,7 +105,7 @@ Use `Shift+Enter` for a newline. Each input has its own Run ID. A follow-up poin
 | [Docker Compose](../deploy/README.md#1-在本机启动) | MySQL, Redis and two workers, with [optional Kafka](../deploy/README.md#3-可选-kafka) |
 | [Kubernetes](../deploy/README.md#4-kubernetes-多副本) | API and worker deployments in a test cluster with existing MySQL and Redis |
 
-SQL holds the ordered queue and event log. Redis wakes workers. Optional Kafka export includes response text. Deduplicate events by `event_id`. If a worker's outcome is uncertain, check that it has stopped before resuming the queue. See the [architecture and HTTP API](architecture.md), [curl example](single-user.md#http-api), and [run inspector](inspector.md) for details in Chinese.
+SQL stores conversations, task state and events. Redis wakes workers. Optional Kafka export includes response text. Deduplicate events by `event_id`. If a worker's outcome is uncertain, check that it has stopped before resuming work. See the [architecture and HTTP API](architecture.md), [curl example](single-user.md#http-api), and [run inspector](inspector.md) for details in Chinese.
 
 ## Tests and support
 

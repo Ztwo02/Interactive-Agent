@@ -32,7 +32,7 @@ Interactive Agent 是面向研发和运维团队的自托管 Agent 工作台。�
 | 目标 | 选择 | 需要准备 |
 | --- | --- | --- |
 | 使用个人账号、项目资料与审批 | [私有项目](#私有项目) | Python、Node.js、Pi、内网模型 |
-| 先看聊天、引导和队列 | [单人离线演练](#单人离线演练) | Python，无需模型或 API Key |
+| 离线体验数据分析和简报生成 | [单人离线演练](#单人离线演练) | Python，无需模型或 API Key |
 | 用真实中间件观察事件 | [项目模式与 Docker](deploy/trial/README.md) | 私有项目的依赖、Docker Compose |
 | 部署分离的 Worker 和执行器 | [Kubernetes](deploy/platform/README.md) | 内网推理、数据服务、共享卷、入口和证书 |
 
@@ -100,7 +100,9 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 18143 --no-proxy-head
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-graceful-shutdown 10
 ```
 
-打开 [单人工作区](http://127.0.0.1:8000/)，点击「分析数据」发送示例，再选择「写成晨会简报」。离线结果由内置规则生成，数据保存在 `data/chat.db`。该入口没有登录保护，保持绑定回环地址。按 `Ctrl+C` 停止服务。
+打开 [单人工作区](http://127.0.0.1:8000/)，点击「分析数据」发送示例，再选择「写成晨会简报」。你可以在[运行记录](docs/single-user.md#对话与运行记录)中查看每次回答的执行详情。
+
+离线结果由内置规则生成，数据保存在 `data/chat.db`。该入口没有登录保护，保持绑定回环地址。按 `Ctrl+C` 停止服务。
 
 ### 接入真实模型
 
@@ -110,18 +112,6 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-proxy-heade
 | --- | --- | --- |
 | 阿里云百炼 | `bailian` | `DASHSCOPE_API_KEY` |
 | DeepSeek 直连 | `deepseek` | `DEEPSEEK_API_KEY` |
-
-## 对话、引导和排队
-
-一条会话内可以连续提交多条输入。每条输入有独立的 `run_id`，补充消息通过 `host_run_id` 指向当前执行任务。
-
-| 运行中继续输入 | 处理方式 |
-| --- | --- |
-| `now` · `Ctrl/⌘ + Enter` | 定向发送给持有该会话租约的 Worker，通过当前 Pi 进程的 `steer` 在可处理的步骤优先接收 |
-| `next` | 通过同一进程的 `follow_up` 在当前工作和优先补充之后处理 |
-| 排队 · `Enter` | 先写入 SQL。等待中可编辑、重排、撤回或改为引导。轮到它时启动独立任务 |
-
-当前宿主结束后，同一 SQL 事务只提升一条队首任务。发送结果不确定时，队列暂停等待核查。排队等待不发起模型调用。项目模式按每次实际推理尝试记录用量，未知结果保留待核查额度。详见[执行与计量](docs/private-runtime.md)和[消息协议](docs/architecture.md)。
 
 ## 系统架构
 
@@ -140,6 +130,8 @@ flowchart LR
     X -->|伸缩、滚动重启| K8s["授权测试工作负载"]
 ```
 
+在项目的「运行记录」中，可以通过 `run_id` 核对每次输入对应的工具调用和[模型用量](docs/private-runtime.md#运行时约束)。系统按实际发出的推理请求计量，用量未确认时暂不释放预留额度。
+
 SQL 保存会话、审批、任务顺序与事件。Redis 提供唤醒提示，Kafka 用于可选异步导出。项目模式只导出允许的元数据，按 Session ID 分区，消费者按 `event_id` 去重。单人版的事件可能包含正文。详见[数据流与表结构](docs/architecture.md#存储与传输)。
 
 ## 部署方式
@@ -150,9 +142,9 @@ SQL 保存会话、审批、任务顺序与事件。Redis 提供唤醒提示，K
 
 ## HTTP API
 
-项目接口使用 `/api/v2/projects/{pid}` 前缀、个人会话 Cookie 和同源写请求。写入需携带 `X-IA-CSRF`，提交消息和引导还需 `Idempotency-Key`。重试同一输入时复用原键。SSE 按会话游标续读。
+项目接口使用 `/api/v2/projects/{pid}` 前缀、个人会话 Cookie 和同源写请求。写入需携带 `X-IA-CSRF`。提交新消息时使用唯一的 `Idempotency-Key`，重试同一请求时复用原键。SSE 按会话游标续读。
 
-[项目 API 与会话归属](docs/projects.md#跟踪一次补充消息) · [消息、队列和事件接口](docs/architecture.md#http-调用) · [单人版 curl 示例](docs/single-user.md#http-api) · [运行数据与权限](docs/inspector.md)
+[项目 API 与会话归属](docs/projects.md#跟踪一次补充消息) · [会话与事件接口](docs/architecture.md#http-调用) · [单人版 curl 示例](docs/single-user.md#http-api) · [运行数据与权限](docs/inspector.md)
 
 ## 开发与测试
 
