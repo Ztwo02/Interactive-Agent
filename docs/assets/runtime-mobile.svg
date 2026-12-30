@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="424" viewBox="0 0 360 424" role="img" aria-labelledby="flow-title flow-desc">
+  <title id="flow-title">Interactive Agent · Project runtime</title>
+  <desc id="flow-desc">The web API, worker and executor share SQL state. The worker uses Pi for inference and has read-only access to Kubernetes. A separate executor applies and verifies approved changes.</desc>
+  <defs>
+    <marker id="navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#526B96"/>
+    </marker>
+    <marker id="blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#1455D6"/>
+    </marker>
+    <marker id="green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#087F69"/>
+    </marker>
+  </defs>
+  <rect width="360" height="424" fill="#F4F8FF"/>
+  <rect x="10" y="149" width="340" height="265" fill="#FFFFFF"/>
+  <g fill="none" stroke="#526B96" stroke-width="2.2" marker-start="url(#navy)" marker-end="url(#navy)">
+    <path d="M121 45H238"/>
+    <path d="M249 95V101Q249 105 243 105H95Q88 105 88 112V153"/>
+    <path d="M289 95V101Q289 105 296 105H326Q333 105 333 112V175Q333 182 326 182H294"/>
+    <path d="M88 237V321"/>
+  </g>
+  <path fill="none" stroke="#1455D6" stroke-width="2.2" stroke-dasharray="4 5" marker-end="url(#blue)" d="M119 183H160Q169 183 169 192V339Q169 348 177 348H234"/>
+  <path fill="none" stroke="#087F69" stroke-width="2.4" marker-end="url(#green)" d="M268 237V320"/>
+  <g transform="translate(88 44) scale(.58) translate(-91 -167)">
+    <g id="web" stroke="#10306B" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="48" y="134" width="86" height="66" rx="9" fill="#FFFFFF"/>
+      <path d="M48 153H134" fill="none"/>
+      <path d="M59 143H60M68 143H69M77 143H78"/>
+      <path d="M66 164H116V185H93L83 192V185H66Z" fill="#1456DE" stroke="#1456DE"/>
+      <path d="M76 174H77M90 174H91M104 174H105" stroke="#FFFFFF" stroke-width="4"/>
+    </g>
+  </g>
+  <g transform="translate(268 44) scale(.58) translate(-299 -168)">
+    <g id="database" stroke="#10306B" stroke-width="3.4">
+      <path d="M264 144V190C264 211 334 211 334 190V144Z" fill="#C2E1FF"/>
+      <path d="M264 173V190C264 211 334 211 334 190V173C334 194 264 194 264 173Z" fill="#73BCFF" stroke="none"/>
+      <ellipse cx="299" cy="144" rx="35" ry="13.5" fill="#FFFFFF"/>
+      <path d="M264 169C264 190 334 190 334 169M264 144V190C264 211 334 211 334 190V144" fill="none"/>
+      <path d="M276 167V169M276 190V192" stroke-width="5" stroke-linecap="round"/>
+    </g>
+  </g>
+  <g transform="translate(88 184) scale(.58) translate(-578 -85)">
+    <g id="worker" transform="translate(528 36) scale(.78)">
+      <path fill="#0B2055" d="M30 66 82 39l15-5 26-5c1.4-.2 2 1.2.8 2L107 44 89 73.8c-1.6 2.6-3.3 4-6.2 5.5L39 100l5-23Z"/>
+      <path fill="#0346D8" d="M45.7 73.4 24 96c-2.1 2.1-1.1 5.3 2.2 5.5l4.2.1-1.8 7.9c-.3 1.6.6 2 1.9 1l11.6-11 9.1-23Z"/>
+      <path fill="#FFFAEE" d="m68 57 38.9-13.3L91 70.5 71.5 59Z"/>
+      <path fill="#0C96F6" d="M65 48.5 80 36.8C82.4 34.9 84 34.4 87 34l16.1-1.1L99 47.1l-11 5Z"/>
+      <path fill="#0B2055" d="m103 33 19.4-4.3c1.9-.5 2.8 1.3 1.1 2.5L107 43.8l-8 3.4Z"/>
+      <path fill="#4DD7F6" d="m25 65 21.8 12.4L50 79l38.5-27.1-57.3 8Z"/>
+      <path fill="#0449DD" d="M10.1 18.8 88.5 52 29 66.6c-2.1.6-4.1-.3-5.1-2.1L4.8 23.1c-1.6-3.3 1.3-6 5.3-4.3Z"/>
+      <circle cx="93.3" cy="41.5" r="5.1" fill="white"/>
+      <circle cx="94.2" cy="41.1" r="3" fill="#0B2055"/>
+    </g>
+  </g>
+  <g transform="translate(88 351) scale(.58) translate(-899 -80)">
+    <g id="inference" fill="#FFFFFF" stroke="#10306B" stroke-width="3.4" stroke-linejoin="round">
+      <path d="M860 83 899 60 938 83 899 106Z" fill="#8ACBFF" transform="translate(0 13)"/>
+      <path d="M860 76 899 53 938 76 899 99Z" fill="#D5EFFF"/>
+      <path d="M860 60 899 37 938 60 899 83Z"/>
+      <path d="M873 60 899 45 925 60 899 75Z" fill="#1259DD" stroke="none"/>
+    </g>
+  </g>
+  <g transform="translate(268 184) scale(.58) translate(-578 -265)">
+    <g id="executor" stroke="#084C4D" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M578 226 610 239V263Q610 289 578 303 546 289 546 263V239Z" fill="#C7F3E5" stroke-width="3.6"/>
+      <path d="M578 235 602 245V263Q602 283 578 295Z" fill="#7BE1C3" stroke="none"/>
+      <path d="M562 262 573 273 594 252" fill="none" stroke-width="6"/>
+    </g>
+  </g>
+  <g transform="translate(268 351) scale(.58) translate(-899 -265)">
+    <g id="cluster" stroke="#10306B" stroke-width="3" stroke-linejoin="round">
+      <path d="M899 224 920 236V260L899 272 878 260V236Z" fill="#91C8FF"/>
+      <path d="M878 236 899 224 920 236 899 248Z" fill="#EAF4FF"/>
+      <path d="M899 248V272"/>
+      <path d="M875 256 896 268V292L875 304 854 292V268Z" fill="#91C8FF"/>
+      <path d="M854 268 875 256 896 268 875 280Z" fill="#EAF4FF"/>
+      <path d="M875 280V304"/>
+      <path d="M923 256 944 268V292L923 304 902 292V268Z" fill="#7BE1C3"/>
+      <path d="M902 268 923 256 944 268 923 280Z" fill="#D8FAF0"/>
+      <path d="M923 280V304"/>
+    </g>
+  </g>
+  <g fill="#0B2055" text-anchor="middle" font-family="Inter, -apple-system, 'Segoe UI', Arial, sans-serif" font-size="18" font-weight="650">
+    <text x="88" y="87">Web + API</text>
+    <text x="268" y="87">SQL</text>
+    <text x="88" y="227">Worker + Pi</text>
+    <text x="268" y="227" data-text-role="key">Executor</text>
+    <text x="88" y="399">Private LLM</text>
+    <text x="268" y="399">Kubernetes</text>
+    <g font-size="15" font-weight="550">
+      <text x="120" y="133" fill="#40587F">Runs</text>
+      <text x="275" y="133" fill="#066651">Approved</text>
+      <text x="154" y="281" fill="#1455D6" text-anchor="end">Read</text>
+      <text x="154" y="300" fill="#1455D6" text-anchor="end">only</text>
+      <text x="254" y="281" text-anchor="end" fill="#066651" data-text-role="key">Apply</text>
+      <text x="254" y="300" text-anchor="end" fill="#066651">&amp; verify</text>
+    </g>
+  </g>
+</svg>
